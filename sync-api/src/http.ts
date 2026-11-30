@@ -255,6 +255,8 @@ export const SYNC_ROW_FIELDS = {
     hookBait: text,
     peg: text,
     swim: text,
+    depthM: number,
+    distanceM: number,
     rigId: textOrNull,
     notes: text,
     createdAt: text,

@@ -113,6 +113,8 @@ const COLUMNS = {
     hookBait: 'hook_bait',
     peg: 'peg',
     swim: 'swim',
+    depthM: 'depth_m',
+    distanceM: 'distance_m',
     rigId: 'rig_uuid',
     notes: 'notes',
     createdAt: 'created_at',

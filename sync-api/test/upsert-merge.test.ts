@@ -1,6 +1,7 @@
 import type { Client } from '@libsql/client';
 import { beforeEach, describe, expect, test } from 'vitest';
 import type { Db } from '@tightlog/worker-utils/services/libsql';
+import type { SyncTableRow } from '../src/http';
 import { SyncRepo } from '../src/repo';
 import { syncRowFromDb } from '../src/tables';
 import { catchRow } from './__fixtures__/catchRow.fixture';
@@ -122,6 +123,34 @@ describe('a push from an older app', () => {
     });
   });
 
+  test('keeps the depth and distance a newer app saved', async () => {
+    await repo.upsertRows('catches', KEY, [
+      catchRow('c1', 1000, { depthM: 1.8, distanceM: 32 }),
+    ]);
+
+    const merged = await repo.upsertRows('catches', KEY, [
+      catchRow('c1', 2000, { species: 'Bream' }),
+    ]);
+    const stored = syncRowFromDb('catches', merged[0] ?? {});
+
+    expect({
+      depthM: stored['depthM'],
+      distanceM: stored['distanceM'],
+    }).toEqual({ depthM: 1.8, distanceM: 32 });
+  });
+
+  test('a depth the newer app clears is cleared', async () => {
+    await repo.upsertRows('catches', KEY, [
+      catchRow('c1', 1000, { depthM: 1.8 }),
+    ]);
+
+    const merged = await repo.upsertRows('catches', KEY, [
+      catchRow('c1', 2000, { depthM: null }),
+    ]);
+
+    expect(syncRowFromDb('catches', merged[0] ?? {})['depthM']).toEqual(null);
+  });
+
   test('a field the newer app sends empty still clears it', async () => {
     await repo.upsertRows('catches', KEY, [
       catchRow('c1', 1000, { peg: '14' }),
@@ -193,6 +222,49 @@ describe('one identity cannot reach another', () => {
     expect(rows.length).toBe(1);
 
     expect(rows[0]?.['species']).toEqual('Mine');
+  });
+});
+
+describe('catch round trip', () => {
+  const stored: SyncTableRow<'catches'> = {
+    id: 'c1',
+    updatedAt: 1000,
+    deletedAt: null,
+    species: 'Tench',
+    weightKg: null,
+    lengthCm: null,
+    caughtAt: '2026-08-19T08:00:00.000Z',
+    spotId: null,
+    sessionId: null,
+    method: '',
+    weather: '',
+    airTempC: null,
+    windKph: null,
+    pressureHpa: null,
+    latitude: null,
+    longitude: null,
+    released: false,
+    landed: true,
+    pinned: false,
+    bait: '',
+    hookBait: '',
+    peg: '',
+    swim: '',
+    depthM: null,
+    distanceM: null,
+    rigId: null,
+    notes: '',
+    createdAt: '2026-08-19T08:00:00.000Z',
+  };
+
+  test('a catch with a depth and a distance', async () => {
+    await repo.upsertRows('catches', KEY, [
+      catchRow('c1', 1000, { depthM: 1.8, distanceM: 32 }),
+    ]);
+    const { rows } = await repo.listSince('catches', KEY, 0);
+    expect(rows.map(row => syncRowFromDb('catches', row))).toEqual([
+      { ...stored, depthM: 1.8, distanceM: 32 },
+    ]);
   });
 });
 

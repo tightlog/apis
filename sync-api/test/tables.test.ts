@@ -94,6 +94,8 @@ describe('sanitizeRow', () => {
       hook_bait: 'wafter',
       peg: '',
       swim: '',
+      depth_m: null,
+      distance_m: null,
       rig_uuid: 'rig-uuid',
       notes: 'margin bite',
       created_at: '2026-07-01T10:05:00.000Z',
@@ -128,6 +130,24 @@ describe('sanitizeRow', () => {
       values['landed'],
       values['pinned'],
     ]).toEqual(['', null, 0, 1, 0]);
+  });
+
+  test('stores no depth or distance for a value that is not a number', () => {
+    const row = sanitizeRow(
+      'catches',
+      syncRowSchema.parse({
+        id: 'uuid-4',
+        updatedAt: 1750000000000,
+        depthM: 'deep',
+        distanceM: '32',
+      }),
+    );
+
+    const values = byColumn('catches', row);
+    expect({
+      depth_m: values['depth_m'],
+      distance_m: values['distance_m'],
+    }).toEqual({ depth_m: null, distance_m: null });
   });
 
   test('keeps a deletedAt timestamp', () => {
@@ -234,6 +254,8 @@ describe('syncRowFromDb', () => {
       hookBait: 'wafter',
       peg: '',
       swim: '',
+      depthM: null,
+      distanceM: null,
       rigId: 'rig-uuid',
       notes: 'margin bite',
       createdAt: '2026-07-01T10:05:00.000Z',

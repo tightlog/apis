@@ -53,11 +53,12 @@ function plainRows({ columns, rows }: ResultSet): SqlRow[] {
 }
 
 /**
- * Turso is behind Cloudflare. On a 522 the edge did not connect, so no
- * statement ran. The other statuses can arrive after a write committed.
+ * Turso is behind Cloudflare. On a 522 the edge did not connect, and on a
+ * 525 the TLS handshake to Turso failed, so no statement ran. The other
+ * statuses can arrive after a write committed.
  */
-const NOT_DELIVERED_STATUSES = new Set([522]);
-const READ_RETRY_STATUSES = new Set([502, 503, 504, 520, 522, 524]);
+const NOT_DELIVERED_STATUSES = new Set([522, 525]);
+const READ_RETRY_STATUSES = new Set([502, 503, 504, 520, 522, 524, 525]);
 const ATTEMPTS = 3;
 const BASE_DELAY_MS = 200;
 

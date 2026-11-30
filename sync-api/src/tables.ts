@@ -122,6 +122,7 @@ const COLUMNS = {
   spots: {
     name: 'name',
     waterType: 'water_type',
+    waterBody: 'water_body',
     latitude: 'latitude',
     longitude: 'longitude',
     notes: 'notes',

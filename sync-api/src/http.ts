@@ -220,6 +220,7 @@ export const SYNC_ROW_FIELDS = {
   spots: {
     name: text,
     waterType: text,
+    waterBody: textOrNull,
     latitude: number,
     longitude: number,
     notes: text,

@@ -62,6 +62,17 @@ without an auth gate in front of `/mcp`.
 The transport is stateless: each request builds a new server, so no session
 has to live across isolates.
 
+## API docs
+
+- `GET /openapi.json` is the OpenAPI 3.1 document.
+- `GET /docs` is a [Scalar](https://scalar.com) page that reads it.
+
+Both need HTTP Basic auth. `DOCS_BASIC_AUTH` holds the `user:password` pair; without it both routes return 404. The responses are `no-store` and `noindex`. Set it with `wrangler secret put DOCS_BASIC_AUTH`.
+
+`src/openapi.ts` lists the routes with their auth schemes and zod schemas, and `openApiDocument` from `@tightlog/worker-utils/request/openapi/openapi` builds the document from it. `test/openapi.test.ts` fails when a path in `src` is missing from that list, so a new route goes there too.
+
+The Worker has no public URL, so `bun dev` is the only way in: `DOCS_BASIC_AUTH=dev:dev` in `.dev.vars`, then open `/docs`.
+
 ## Commands
 
 ```sh

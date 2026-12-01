@@ -51,6 +51,19 @@ bun run dev
 
 Staging sets `APP_ATTEST_ENV=development`, so local and simulator clients can call without assertions. Production requires attest on the gated routes.
 
+## API docs
+
+- `GET /openapi.json` is the OpenAPI 3.1 document.
+- `GET /docs` is a [Scalar](https://scalar.com) page that reads it.
+
+Both need HTTP Basic auth. `DOCS_BASIC_AUTH` holds the `user:password` pair; without it both routes return 404. The responses are `no-store` and `noindex`. Set it with `wrangler secret put DOCS_BASIC_AUTH`.
+
+The hostnames are not in this repository.
+
+`src/openapi.ts` lists the routes with their auth schemes and zod schemas, and `openApiDocument` from `@tightlog/worker-utils/request/openapi/openapi` builds the document from it. `test/openapi.test.ts` fails when a path in `src` is missing from that list, so a new route goes there too.
+
+Locally: `DOCS_BASIC_AUTH=dev:dev` in `.dev.vars`, `bun dev`, then open `/docs`.
+
 ## Checks
 
 ```sh

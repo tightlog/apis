@@ -1,6 +1,7 @@
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import type { WorkerBaseEnv } from '@tightlog/worker-utils/worker/fetch';
 import { workerFetch } from '@tightlog/worker-utils/worker/fetch';
+import { mcpOpenApi } from './openapi';
 import { createServer } from './server';
 
 async function handleMcp(request: Request): Promise<Response> {
@@ -28,5 +29,8 @@ function dispatch(request: Request): Promise<Response> | null {
 }
 
 export const handler = {
-  fetch: workerFetch<WorkerBaseEnv>(dispatch, { name: 'mcp' }),
+  fetch: workerFetch<WorkerBaseEnv>(dispatch, {
+    name: 'mcp',
+    openapi: mcpOpenApi,
+  }),
 } satisfies ExportedHandler<WorkerBaseEnv>;

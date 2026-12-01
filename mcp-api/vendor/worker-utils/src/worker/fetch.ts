@@ -1,8 +1,11 @@
-import type { WorkerErrorBody } from '../http/error-code';
 import * as Sentry from '@sentry/cloudflare';
-import { handleHealth, handleVersion } from '../request/health';
+import type { WorkerErrorBody } from '../http/error-code';
 import type { HealthEnv } from '../request/health';
+import { handleHealth, handleVersion } from '../request/health';
 import { json } from '../request/json';
+import type { DocsEnv } from '../request/openapi/docs';
+import { handleDocs } from '../request/openapi/docs';
+import type { OpenApiDocument } from '../request/openapi/openapi';
 import { logError } from './log';
 import type { SentryEnv } from './sentry';
 
@@ -16,6 +19,7 @@ type FetchHandler<E> = (
 
 interface WorkerFetchOptions {
   name: string;
+  openapi?: () => OpenApiDocument;
 }
 
 export class ResponseError extends Error {
@@ -29,9 +33,9 @@ export class ResponseError extends Error {
   }
 }
 
-export function workerFetch<E extends HealthEnv>(
+export function workerFetch<E extends HealthEnv & DocsEnv>(
   dispatch: FetchHandler<E>,
-  { name }: WorkerFetchOptions,
+  { name, openapi }: WorkerFetchOptions,
 ): (request: Request, env: E, ctx: ExecutionContext) => Promise<Response> {
   return async (request, env, ctx) => {
     const { pathname } = new URL(request.url);
@@ -44,6 +48,11 @@ export function workerFetch<E extends HealthEnv>(
     }
 
     try {
+      const docs = openapi ? await handleDocs(request, env, openapi) : null;
+      if (docs) {
+        return docs;
+      }
+
       return (
         (await dispatch(request, env, ctx)) ??
         json<WorkerErrorBody>({ error: 'not_found' }, 404)

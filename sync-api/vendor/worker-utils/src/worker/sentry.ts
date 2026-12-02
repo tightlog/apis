@@ -26,6 +26,8 @@ const DENIED_REQUEST_HEADERS = [
   'x-api-secret',
   'x-rc-app-user-id',
   'x-push-secret',
+  'x-slides-secret',
+  'x-slides-actor',
 ];
 
 const SECRET_PATH_HOSTS = new Set([

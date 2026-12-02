@@ -1,25 +1,14 @@
 import { isRecoveryNoticeKind } from './http';
-import type {
-  IdentitySummary,
-  RecoveryNotice,
-  SyncErrorCode,
-  SyncTableName,
-} from './http';
-import { ResponseError } from '@tightlog/worker-utils/worker/fetch';
+import type { IdentitySummary, RecoveryNotice, SyncTableName } from './http';
 import type {
   Db,
   SqlRow,
   Statement,
 } from '@tightlog/worker-utils/services/libsql';
+import { syncError } from './errors';
 import type { SanitizedRow } from './tables';
 import { dataColumns } from './tables';
 import type { SyncUser } from './types';
-
-class SyncBoundaryOverflowError extends ResponseError {
-  constructor() {
-    super('sync_boundary_overflow' satisfies SyncErrorCode, 503);
-  }
-}
 
 interface UserRow {
   id: string;
@@ -390,7 +379,7 @@ export class SyncRepo {
       .all();
 
     if (group.results.length >= MAX_BOUNDARY_COHORT) {
-      throw new SyncBoundaryOverflowError();
+      throw syncError('sync_boundary_overflow');
     }
 
     const seen = new Set(rows.map(row => row['id']));

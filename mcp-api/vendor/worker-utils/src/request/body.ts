@@ -1,5 +1,7 @@
 import type { BodyErrorCode, WorkerErrorBody } from '../http/error-code';
 import type { JsonValue } from '../http/json';
+import type { z } from 'zod';
+import { ResponseError } from './error';
 import { json } from './json';
 import { checkContentLength } from './size';
 
@@ -24,6 +26,10 @@ export function bodyErrorResponse(error: BodyErrorCode): Response {
     { error },
     BODY_ERROR_STATUS[error],
   );
+}
+
+export function bodyError(error: BodyErrorCode): ResponseError {
+  return new ResponseError(error, BODY_ERROR_STATUS[error]);
 }
 
 async function readCapped(
@@ -103,4 +109,41 @@ export async function readJson(
 ): Promise<BodyResult<JsonValue>> {
   const body = await readBody(request, options);
   return body.ok ? parseJson(body.value) : body;
+}
+
+function jsonOrThrow(bytes: Uint8Array): JsonValue {
+  const body = parseJson(bytes);
+  if (!body.ok) {
+    throw bodyError(body.error);
+  }
+
+  return body.value;
+}
+
+export interface WithBodyOptions extends ReadBodyOptions {
+  error: string;
+  status: number;
+  emptyBody?: JsonValue;
+}
+
+export async function withBody<Schema extends z.ZodType>(
+  request: Request,
+  schema: Schema,
+  { error, status, emptyBody, ...read }: WithBodyOptions,
+): Promise<z.output<Schema>> {
+  const bytes = await readBody(request, read);
+  if (!bytes.ok) {
+    throw bodyError(bytes.error);
+  }
+
+  const body =
+    emptyBody !== undefined && bytes.value.byteLength === 0
+      ? emptyBody
+      : jsonOrThrow(bytes.value);
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    throw new ResponseError(error, status);
+  }
+
+  return parsed.data;
 }

@@ -1,6 +1,4 @@
-import type { Bytes } from '../types/bytes';
-
-export function bytesToBase64(bytes: Bytes): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
 
   for (let i = 0; i < bytes.byteLength; i += 1) {

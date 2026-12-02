@@ -1,36 +1,31 @@
-import { extractSyncKey } from '../auth';
-import type { Env } from '../types';
+import type { Gate } from '@tightlog/worker-utils/request/router';
 import {
   clientKey,
-  rateLimited,
+  enforceRateLimit,
 } from '@tightlog/worker-utils/request/rate-limit';
-import { json } from '@tightlog/worker-utils/request/json';
 import { sha256HexOfText } from '@tightlog/worker-utils/utils/sha256';
-import type { SyncErrorBody } from '../http';
+import { extractSyncKey } from '../auth';
+import { syncError } from '../errors';
+import type { Env } from '../types';
 
 export interface SyncCaller {
   token: string;
   keyHash: string;
 }
 
-export async function authenticate(
-  request: Request,
-  env: Env,
-  limiter: RateLimit | undefined,
-): Promise<SyncCaller | Response> {
-  const throttled = await rateLimited(
-    env.SYNC_IP_RATE_LIMITER,
-    clientKey(request),
-  );
-  if (throttled) {
-    return throttled;
-  }
+export function syncCaller(
+  limiter: (env: Env) => RateLimit | undefined,
+): Gate<Env, SyncCaller> {
+  return async ({ request, env }) => {
+    await enforceRateLimit(env.SYNC_IP_RATE_LIMITER, clientKey(request));
 
-  const token = extractSyncKey(request);
-  if (!token) {
-    return json<SyncErrorBody>({ error: 'unauthorized' }, 401);
-  }
+    const token = extractSyncKey(request);
+    if (!token) {
+      throw syncError('unauthorized');
+    }
 
-  const keyHash = await sha256HexOfText(token);
-  return (await rateLimited(limiter, keyHash)) ?? { token, keyHash };
+    const keyHash = await sha256HexOfText(token);
+    await enforceRateLimit(limiter(env), keyHash);
+    return { token, keyHash };
+  };
 }

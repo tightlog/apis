@@ -1,4 +1,3 @@
-import * as Sentry from '@sentry/cloudflare';
 import type {
   Breadcrumb,
   CloudflareOptions,
@@ -14,7 +13,8 @@ export interface SentryEnv {
   SENTRY_ENVIRONMENT?: string;
 }
 
-interface WorkerSentryPolicy {
+export interface WorkerSentryPolicy {
+  deniedHeaders: readonly string[];
   rpcTracePropagation?: boolean;
 }
 
@@ -23,11 +23,6 @@ const DENIED_REQUEST_HEADERS = [
   'cookie',
   'cf-access-jwt-assertion',
   ...ATTEST_HEADERS,
-  'x-api-secret',
-  'x-rc-app-user-id',
-  'x-push-secret',
-  'x-slides-secret',
-  'x-slides-actor',
 ];
 
 const SECRET_PATH_HOSTS = new Set([
@@ -92,23 +87,22 @@ function scrubEvent(
 }
 
 export function workerSentryOptions<E extends SentryEnv>(
-  policy: WorkerSentryPolicy = {},
+  policy: WorkerSentryPolicy,
 ): (env: E) => CloudflareOptions {
-  const denied = new Set(
-    DENIED_REQUEST_HEADERS.map(name => name.toLowerCase()),
-  );
+  const deniedHeaders = [...DENIED_REQUEST_HEADERS, ...policy.deniedHeaders];
+  const denied = new Set(deniedHeaders.map(name => name.toLowerCase()));
 
   return env => {
     const dsn = env.SENTRY_DSN?.trim();
     const options: CloudflareOptions = {
       dsn: dsn === '' ? undefined : dsn,
       environment: env.SENTRY_ENVIRONMENT,
-      enableLogs: true,
+      enableLogs: false,
       dataCollection: {
         userInfo: false,
         httpBodies: [],
         httpHeaders: {
-          request: { deny: DENIED_REQUEST_HEADERS },
+          request: { deny: deniedHeaders },
           response: { deny: ['set-cookie'] },
         },
         urlQueryParams: false,
@@ -117,9 +111,6 @@ export function workerSentryOptions<E extends SentryEnv>(
       },
       beforeSend: event => scrubEvent(event, denied),
       beforeBreadcrumb: redactBreadcrumb,
-      integrations: [
-        Sentry.consoleLoggingIntegration({ levels: ['log', 'warn', 'error'] }),
-      ],
     };
     if (policy.rpcTracePropagation) {
       options.enableRpcTracePropagation = true;

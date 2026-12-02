@@ -1,30 +1,23 @@
-import type { AttestEnv } from '@tightlog/worker-utils/attest/gate';
+import type { AttestHandshakeEnv } from '@tightlog/worker-utils/attest/gate';
+import type { ClerkEnv } from '@tightlog/worker-utils/services/clerk';
+import type { LibsqlEnv } from '@tightlog/worker-utils/services/libsql';
+import type { RevenueCatEnv } from '@tightlog/worker-utils/services/revenuecat';
+import type { WorkerBaseEnv } from '@tightlog/worker-utils/worker/fetch';
 
-export interface Env extends AttestEnv {
-  TURSO_DATABASE_URL: string;
-  TURSO_AUTH_TOKEN?: string;
+export interface Env
+  extends
+    AttestHandshakeEnv,
+    ClerkEnv,
+    LibsqlEnv,
+    RevenueCatEnv,
+    WorkerBaseEnv {
   SYNC_RATE_LIMITER?: RateLimit;
   SYNC_IP_RATE_LIMITER?: RateLimit;
   MEDIA_RATE_LIMITER?: RateLimit;
   ADOPT_RATE_LIMITER?: RateLimit;
-  ATTEST_RATE_LIMITER?: RateLimit;
   MEDIA?: R2Bucket;
-  CLERK_SECRET_KEY?: string;
-  CLERK_JWT_KEY?: string;
-  REVENUECAT_SECRET_KEY?: string;
-  REVENUECAT_ENTITLEMENT_IDS?: string;
   E2E_REVENUECAT_APP_USER_ID?: string;
   KEY_ESCROW_SECRET?: string;
-  APPLE_TEAM_ID?: string;
-  APP_ATTEST_BUNDLE_IDS?: string;
-  APP_ATTEST_ENV?: string;
-  SENTRY_DSN?: string;
-  SENTRY_ENVIRONMENT: string;
-  SENTRY_TRACES_SAMPLE_RATE?: string;
-  GIT_SHA?: string;
-  DEPLOYED_AT?: string;
-  DEPLOYED_BY?: string;
-  CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
 }
 
 export interface SyncUser {

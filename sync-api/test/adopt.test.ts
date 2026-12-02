@@ -1,11 +1,10 @@
 import type { Client } from '@libsql/client';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Db } from '@tightlog/worker-utils/services/libsql';
-import { handleAdoptPurchase } from '../src/handlers/adopt/handleAdoptPurchase';
-import { handleRecoveryNoticesPull } from '../src/handlers/recovery/handleRecoveryNoticesPull';
 import { SyncRepo } from '../src/repo';
 import { catchRow } from './__fixtures__/catchRow.fixture';
 import {
+  callSync,
   jsonRequest,
   keyHashOf,
   recordingLimiter,
@@ -17,8 +16,9 @@ import { migratedDb } from './sqlite-db';
 
 const holder = vi.hoisted(() => ({ db: null as Db | null }));
 
-vi.mock('../src/db', () => ({
-  getDb: () => holder.db,
+vi.mock('@tightlog/worker-utils/services/libsql', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  createLibsqlDb: () => holder.db,
 }));
 
 const VICTIM_KEY = syncKey('a');
@@ -84,7 +84,7 @@ function purchaseEnv(limiter = recordingLimiter()) {
 }
 
 function adoptPurchase(env = purchaseEnv()): Promise<Response> {
-  return handleAdoptPurchase(
+  return callSync(
     jsonRequest('/v1/sync/adopt-purchase', CALLER_KEY, {
       appUserId: victimHash,
       storeTransactionId: TRANSACTION,
@@ -94,7 +94,7 @@ function adoptPurchase(env = purchaseEnv()): Promise<Response> {
 }
 
 async function noticesFor(key: string): Promise<{ kind: string }[]> {
-  const response = await handleRecoveryNoticesPull(
+  const response = await callSync(
     syncRequest('/v1/sync/recovery-notices', { key, method: 'GET' }),
     testEnv(),
   );

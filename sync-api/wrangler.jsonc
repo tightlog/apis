@@ -36,8 +36,7 @@
         "APP_ATTEST_ENV": "development",
         "REVENUECAT_ENTITLEMENT_IDS": "fish-logbook Pro",
         "REVENUECAT_ALLOW_TEST_STORE": "true",
-        "SENTRY_ENVIRONMENT": "staging",
-        "SENTRY_TRACES_SAMPLE_RATE": "1.0"
+        "SENTRY_ENVIRONMENT": "staging"
       },
       "ratelimits": [
         {
@@ -119,8 +118,7 @@
       "vars": {
         "APP_ATTEST_ENV": "production",
         "REVENUECAT_ENTITLEMENT_IDS": "fish-logbook Pro",
-        "SENTRY_ENVIRONMENT": "production",
-        "SENTRY_TRACES_SAMPLE_RATE": "0.1"
+        "SENTRY_ENVIRONMENT": "production"
       },
       "ratelimits": [
         {

@@ -19,6 +19,10 @@ export function configuredEntitlementIds(env: RevenueCatEnv): string[] {
   return commaList(env.REVENUECAT_ENTITLEMENT_IDS);
 }
 
+export function testStoreAllowed(env: RevenueCatEnv): boolean {
+  return env.REVENUECAT_ALLOW_TEST_STORE === 'true';
+}
+
 export function revenueCatSettings(
   env: RevenueCatEnv,
 ): RevenueCatSettings | null {
@@ -28,7 +32,7 @@ export function revenueCatSettings(
     ? {
         secretKey,
         entitlementIds,
-        allowTestStore: env.REVENUECAT_ALLOW_TEST_STORE === 'true',
+        allowTestStore: testStoreAllowed(env),
       }
     : null;
 }

@@ -1,11 +1,9 @@
-import {
-  dayPressures,
-  findTideExtremes,
-  tidePointsOf,
-  wmoGroup,
-} from '../http';
+import { dayPressures } from '@tightlog/conditions/pressure';
+import { findTideExtremes, tidePointsOf } from '@tightlog/conditions/tides';
+import { wmoGroup } from '@tightlog/conditions/wmo';
 import type { CurrentConditionsResult } from '../http';
 import { getJson } from '../utils/getJson';
+import { unavailable } from '../utils/unavailable';
 import type {
   Coordinates,
   DailyForecastInput,
@@ -121,7 +119,7 @@ export const openMeteoService = {
     );
     const now = body?.current;
     if (!now?.time) {
-      return { available: false };
+      return unavailable();
     }
 
     return {
@@ -162,7 +160,7 @@ export const openMeteoService = {
     const from = input.dayOffset * HOURS_PER_DAY;
     const times = hourly?.time?.slice(from, from + HOURS_PER_DAY) ?? [];
     if (times.length === 0) {
-      return { available: false };
+      return unavailable();
     }
 
     return {
@@ -208,7 +206,7 @@ export const openMeteoService = {
     const daily = body?.daily;
     const dates = daily?.time ?? [];
     if (!daily || dates.length < 2) {
-      return { available: false };
+      return unavailable();
     }
 
     const pressures = dayPressures(dates, body?.hourly);
@@ -246,7 +244,7 @@ export const openMeteoService = {
     const times = body?.hourly?.time ?? [];
     const heights = body?.hourly?.sea_level_height_msl ?? [];
     if (!heights.some(height => height != null)) {
-      return { available: false, reason: 'no sea nearby' };
+      return unavailable('no sea nearby');
     }
 
     // Open-Meteo gives local times with no offset. Read them as UTC so the
@@ -284,7 +282,7 @@ export const openMeteoService = {
     );
     const now = body?.current;
     if (now?.wave_height == null && now?.sea_surface_temperature == null) {
-      return { available: false, reason: 'no sea nearby' };
+      return unavailable('no sea nearby');
     }
 
     const nextDay = (body?.hourly?.wave_height ?? []).filter(

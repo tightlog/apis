@@ -1,5 +1,4 @@
 import * as x509 from '@peculiar/x509';
-import type { Bytes } from '../types/bytes';
 import { AttestError } from '../attest-error';
 import { APPLE_APP_ATTEST_ROOT_CA_PEM } from '../constants/apple-root-ca';
 import { timingSafeEqualBytes } from './timingSafeEqualBytes';
@@ -7,7 +6,7 @@ import { timingSafeEqualBytes } from './timingSafeEqualBytes';
 let appleRoot: x509.X509Certificate | null = null;
 
 export async function verifyCertChain(
-  x5c: Bytes[],
+  x5c: Uint8Array[],
 ): Promise<x509.X509Certificate> {
   if (x5c.length < 2) {
     throw new AttestError(

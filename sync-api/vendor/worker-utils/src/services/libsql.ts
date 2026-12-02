@@ -175,8 +175,14 @@ export function libsqlDb(client: Client): Db {
  * request's I/O from another request's context. The runtime then cancels
  * the waiting request as hung and Cloudflare returns a 500.
  */
+export function libsqlHttpUrl(url: string): string {
+  return url.replace(/^libsql:\/\//, 'https://');
+}
+
 export function createLibsqlDb(env: LibsqlEnv): Db {
-  const url = env.TURSO_DATABASE_URL?.replace(/^libsql:\/\//, 'https://');
+  const url = env.TURSO_DATABASE_URL
+    ? libsqlHttpUrl(env.TURSO_DATABASE_URL)
+    : undefined;
   if (!url) {
     throw new Error('TURSO_DATABASE_URL is not set');
   }

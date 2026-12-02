@@ -1,57 +1,44 @@
 import { json } from '@tightlog/worker-utils/request/json';
-import { parseJsonBody } from '@tightlog/worker-utils/request/parse-body';
-import { getDb } from '../../db';
-import { SyncRepo } from '../../repo';
-import { schemaVersionError } from '../../schema';
+import { createLibsqlDb } from '@tightlog/worker-utils/services/libsql';
+import { syncBody } from '../../body';
+import { syncError } from '../../errors';
 import {
   isSyncTableName,
   SYNC_PUSH_MAX_BYTES,
   SYNC_PUSH_MAX_ROWS,
 } from '../../http';
+import type { PushBody, SyncTableRow } from '../../http';
+import { SyncRepo } from '../../repo';
 import { sanitizeRow, syncRowFromDb } from '../../tables';
 import type { Env } from '../../types';
-import { authenticate } from '../../utils/authenticate';
+import type { SyncCaller } from '../../utils/authenticate';
 import { pushSchema } from '../../validation/push';
 import { collectOrphanedMedia } from './collectOrphanedMedia';
-import type { PushBody, SyncErrorBody, SyncTableRow } from '../../http';
 
 export async function handlePush(
   request: Request,
   env: Env,
+  { keyHash }: SyncCaller,
   table: string,
   ctx: ExecutionContext,
 ): Promise<Response> {
   if (!isSyncTableName(table)) {
-    return json<SyncErrorBody>({ error: 'unknown_table' }, 404);
+    throw syncError('unknown_table');
   }
 
-  const outdated = schemaVersionError(request);
-  if (outdated) {
-    return outdated;
-  }
-
-  const caller = await authenticate(request, env, env.SYNC_RATE_LIMITER);
-  if (caller instanceof Response) {
-    return caller;
-  }
-
-  const { keyHash } = caller;
-
-  const body = await parseJsonBody(request, SYNC_PUSH_MAX_BYTES, pushSchema, {
-    requireContentLength: true,
-  });
-  if (body instanceof Response) {
-    return body;
-  }
-
-  const { items } = body;
+  const { items } = await syncBody(
+    request,
+    pushSchema,
+    SYNC_PUSH_MAX_BYTES,
+    true,
+  );
 
   if (items === null) {
-    return json<SyncErrorBody>({ error: 'items_required' }, 400);
+    throw syncError('items_required');
   }
 
   if (items.length > SYNC_PUSH_MAX_ROWS) {
-    return json<SyncErrorBody>({ error: 'too_many_rows' }, 413);
+    throw syncError('too_many_rows');
   }
 
   const nowMs = Date.now();
@@ -63,7 +50,7 @@ export async function handlePush(
     return json<PushBody<SyncTableRow<typeof table>>>({ items: [] });
   }
 
-  const repo = new SyncRepo(getDb(env));
+  const repo = new SyncRepo(createLibsqlDb(env));
   const merged = await repo.upsertRows(table, keyHash, rows);
 
   if (table === 'catch_media' && env.MEDIA) {

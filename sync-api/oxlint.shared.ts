@@ -80,20 +80,6 @@ export const antiSlopRulesOff = Object.fromEntries(
   Object.keys(antiSlopRules).map(name => [name, 'off' as const]),
 );
 
-export const appForeignShapeFiles = [
-  'src/components/generation/GenerationResultImage.tsx',
-  'src/components/generation/InputControls.tsx',
-  'src/widgets/BiteWindow.ios.tsx',
-  'src/widgets/SessionActivity.ios.tsx',
-  'src/lib/expoMediaLibraryWebStub.js',
-  'src/lib/purchasesWebStub.js',
-];
-
-export const appForeignShapeRules = {
-  'anti-slop/no-shape-in-symbol-names': 'off',
-  'anti-slop/no-runtime-typeof': 'off',
-} satisfies NonNullable<LocalOxlintConfig['rules']>;
-
 export const typescriptFilesOverride = {
   files: ['**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts'],
   rules: {

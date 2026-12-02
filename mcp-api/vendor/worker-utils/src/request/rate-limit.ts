@@ -1,4 +1,5 @@
 import type { WorkerErrorBody } from '../http/error-code';
+import { ResponseError } from './error';
 import { json } from './json';
 
 function ipv6Prefix64(ip: string): string {
@@ -44,4 +45,13 @@ export async function rateLimited(
 
   const { success } = await limiter.limit({ key });
   return success ? null : json<WorkerErrorBody>({ error: 'rate_limited' }, 429);
+}
+
+export async function enforceRateLimit(
+  limiter: RateLimit | undefined,
+  key: string,
+): Promise<void> {
+  if (limiter && !(await limiter.limit({ key })).success) {
+    throw new ResponseError('rate_limited', 429);
+  }
 }

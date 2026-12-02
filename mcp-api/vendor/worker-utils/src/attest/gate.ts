@@ -17,7 +17,7 @@ import { z } from 'zod';
 import { commaList } from '../utils/comma-list';
 import type { WorkerErrorBody } from '../http/error-code';
 import { json } from '../request/json';
-import { parseJsonBody } from '../request/parse-body';
+import { withBody } from '../request/body';
 import {
   PLAY_INTEGRITY_TOKEN_MAX_LENGTH,
   playIntegritySettings,
@@ -93,6 +93,7 @@ export interface AttestStore {
   getKey(keyId: string): Promise<AttestKey | null>;
   advanceCounter(keyId: string, counter: number): Promise<AdvanceResult>;
   claimPlayToken(tokenHash: string, nowMs: number): Promise<boolean>;
+  admitPlay?(subject: string): Promise<boolean>;
 }
 
 export interface AttestPrincipal {
@@ -224,6 +225,10 @@ async function gatePlayIntegrity(
     return { ok: false, status: verdict.status, error: verdict.error };
   }
 
+  if (store.admitPlay && !(await store.admitPlay(subject))) {
+    return { ok: false, status: 429, error: 'daily_limit' };
+  }
+
   return { ok: true, principal: { kind: 'play', id: subject } };
 }
 
@@ -231,7 +236,7 @@ export async function attestGate(
   env: AttestEnv,
   store: AttestStore | null,
   headers: Headers,
-  signed: string | BufferSource,
+  signed: string | Uint8Array,
   deps?: GateDeps,
 ): Promise<GateResult> {
   const keyId = headers.get(ATTEST_KEY_ID_HEADER);
@@ -299,7 +304,7 @@ export async function attestGate(
     : advanced;
 }
 
-export function attestRejection(
+function attestRejection(
   gate: Exclude<GateResult, { ok: true }>,
   route: string,
 ): Response {
@@ -318,7 +323,23 @@ export function attestRejection(
   return json<AttestErrorBody>({ error }, gate.status);
 }
 
-interface AttestHandshakeEnv extends AttestEnv {
+export interface AttestRequest {
+  request: Request;
+  env: AttestEnv;
+  route: string;
+  store: AttestStore | null;
+  signed: string | Uint8Array;
+}
+
+export async function attestRequest(
+  { request, env, route, store, signed }: AttestRequest,
+  deps?: GateDeps,
+): Promise<Response | { principal: AttestPrincipal | null }> {
+  const gate = await attestGate(env, store, request.headers, signed, deps);
+  return gate.ok ? { principal: gate.principal } : attestRejection(gate, route);
+}
+
+export interface AttestHandshakeEnv extends AttestEnv {
   ATTEST_RATE_LIMITER?: RateLimit;
 }
 
@@ -366,15 +387,11 @@ export async function handleAttestRegister(
     return json<AttestErrorBody>({ error: 'attestation_unavailable' }, 503);
   }
 
-  const body = await parseJsonBody(
-    request,
-    ATTEST_REGISTER_BODY_LIMIT,
-    attestRegisterSchema,
-    { error: 'invalid_registration' },
-  );
-  if (body instanceof Response) {
-    return body;
-  }
+  const body = await withBody(request, attestRegisterSchema, {
+    maxBytes: ATTEST_REGISTER_BODY_LIMIT,
+    error: 'invalid_registration',
+    status: 400,
+  });
 
   try {
     await registerKey(env, store, body, Date.now());

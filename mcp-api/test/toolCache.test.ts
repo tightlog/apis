@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { z } from 'zod';
 import { cachedTool } from '../src/utils/toolCache';
+import { coordinatesInput } from '../src/validation/tools';
 
 function memoryCache() {
   const entries = new Map<string, Response>();
@@ -19,7 +21,7 @@ afterEach(() => {
 });
 
 describe('cachedTool', () => {
-  test('serves a second call on the same grid square from the cache', async () => {
+  test('serves a second call with the same input from the cache', async () => {
     const cache = memoryCache();
     vi.stubGlobal('caches', { default: cache });
     const seen: unknown[] = [];
@@ -27,16 +29,17 @@ describe('cachedTool', () => {
       seen.push(input);
       return Promise.resolve({ level: 1.2 });
     };
+    const input = z
+      .object(coordinatesInput)
+      .parse({ latitude: 51.50712, longitude: -0.12756 });
 
     const results = [
+      await cachedTool('get_river_level', input, run),
       await cachedTool(
         'get_river_level',
-        { latitude: 51.50712, longitude: -0.12756 },
-        run,
-      ),
-      await cachedTool(
-        'get_river_level',
-        { latitude: 51.5089, longitude: -0.1314 },
+        z
+          .object(coordinatesInput)
+          .parse({ latitude: 51.5089, longitude: -0.1314 }),
         run,
       ),
     ];

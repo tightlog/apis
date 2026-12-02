@@ -1,22 +1,15 @@
 import { json } from '@tightlog/worker-utils/request/json';
-import { getDb } from '../../db';
+import { createLibsqlDb } from '@tightlog/worker-utils/services/libsql';
+import type { SyncOkResponse } from '../../http';
 import { SyncRepo } from '../../repo';
 import type { Env } from '../../types';
-import { authenticate } from '../../utils/authenticate';
-import type { SyncOkResponse } from '../../http';
+import type { SyncCaller } from '../../utils/authenticate';
 
 export async function handleEscrowKeyDelete(
-  request: Request,
   env: Env,
+  { keyHash }: SyncCaller,
 ): Promise<Response> {
-  const caller = await authenticate(request, env, env.SYNC_RATE_LIMITER);
-  if (caller instanceof Response) {
-    return caller;
-  }
-
-  const { keyHash } = caller;
-
-  const repo = new SyncRepo(getDb(env));
+  const repo = new SyncRepo(createLibsqlDb(env));
   const user = await repo.getOrCreateUser(keyHash);
   await repo.setKeyEscrow(user.id, null).run();
 

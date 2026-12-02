@@ -1,7 +1,8 @@
 import { json } from '@tightlog/worker-utils/request/json';
+import { syncError } from '../../errors';
+import type { AdoptPurchaseResponse } from '../../http';
 import type { SyncRepo } from '../../repo';
 import type { SyncUser } from '../../types';
-import type { AdoptPurchaseResponse, SyncErrorBody } from '../../http';
 
 export async function adoptIdentity(
   repo: SyncRepo,
@@ -14,7 +15,7 @@ export async function adoptIdentity(
 
   const current = await repo.getOrCreateUser(keyHash);
   if (await repo.userHasData(current.id)) {
-    return json<SyncErrorBody>({ error: 'existing_data' }, 409);
+    throw syncError('existing_data');
   }
 
   await repo.rekeyUser(linked, keyHash, current.id);

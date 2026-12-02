@@ -1,19 +1,14 @@
-import { SCHEMA_VERSION_HEADER } from './http';
-import { json } from '@tightlog/worker-utils/request/json';
-import type { SyncErrorBody } from './http';
+import { SCHEMA_VERSION_HEADER, SYNC_SCHEMA_VERSION } from './http';
+import { syncError } from './errors';
 
-const MIN_SUPPORTED_SCHEMA_VERSION = 1;
-
-export function schemaVersionError(request: Request): Response | null {
+export function requireSchemaVersion(request: Request): void {
   const raw = request.headers.get(SCHEMA_VERSION_HEADER);
   if (raw === null) {
-    return null;
+    return;
   }
 
   const version = Number(raw);
-  if (!Number.isInteger(version) || version < MIN_SUPPORTED_SCHEMA_VERSION) {
-    return json<SyncErrorBody>({ error: 'schema_outdated' }, 426);
+  if (!Number.isInteger(version) || version < SYNC_SCHEMA_VERSION) {
+    throw syncError('schema_outdated');
   }
-
-  return null;
 }

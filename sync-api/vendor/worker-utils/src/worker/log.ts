@@ -1,5 +1,5 @@
-// Bound at module load, before Sentry's console integration patches console,
-// so these lines stay in Workers Logs and are not forwarded to Sentry Logs.
+import * as Sentry from '@sentry/cloudflare';
+
 export const workersLog = {
   info: console.log,
   warn: console.warn,
@@ -14,4 +14,7 @@ export function logError(message: string, cause?: unknown): void {
   const entry =
     cause === undefined ? { message } : { message, error: errorText(cause) };
   console.error(JSON.stringify(entry));
+  Sentry.captureException(
+    cause instanceof Error ? cause : new Error(message, { cause }),
+  );
 }

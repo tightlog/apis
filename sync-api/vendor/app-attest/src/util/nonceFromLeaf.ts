@@ -1,12 +1,11 @@
 import type { X509Certificate } from '@peculiar/x509';
-import type { Bytes } from '../types/bytes';
 import { AttestError } from '../attest-error';
 
 const APPLE_NONCE_OID = '1.2.840.113635.100.8.2';
 
 // The extension is a DER sequence that wraps the 32-byte nonce, so the nonce is
 // the last 32 bytes.
-export function nonceFromLeaf(leaf: X509Certificate): Bytes {
+export function nonceFromLeaf(leaf: X509Certificate): Uint8Array {
   const ext = leaf.extensions.find(e => e.type === APPLE_NONCE_OID);
 
   if (!ext) {

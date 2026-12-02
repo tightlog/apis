@@ -1,12 +1,7 @@
+import { sha256 } from '@tightlog/app-attest/sha256';
 import { bytesToHex } from '../http/hex';
 
-export async function sha256(
-  bytes: BufferSource,
-): Promise<Uint8Array<ArrayBuffer>> {
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-}
-
-export async function sha256Hex(bytes: BufferSource): Promise<string> {
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return bytesToHex(await sha256(bytes));
 }
 

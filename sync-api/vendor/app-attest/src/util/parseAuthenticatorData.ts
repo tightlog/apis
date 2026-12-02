@@ -1,17 +1,16 @@
 import { AttestError } from '../attest-error';
-import type { Bytes } from '../types/bytes';
 
 export interface AuthenticatorData {
-  rpIdHash: Bytes;
+  rpIdHash: Uint8Array;
   counter: number;
-  aaguid: Bytes;
-  credentialId: Bytes | null;
+  aaguid: Uint8Array;
+  credentialId: Uint8Array | null;
 }
 
 // WebAuthn layout: rpIdHash (32), flags (1), counter (4, big-endian). Attested
 // credential data follows: aaguid (16), credential id length (2), credential id.
 export function parseAuthenticatorData(
-  authData: Bytes,
+  authData: Uint8Array,
   withCredential: boolean,
 ): AuthenticatorData {
   if (authData.byteLength < 37) {
@@ -27,8 +26,8 @@ export function parseAuthenticatorData(
   const rpIdHash = authData.subarray(0, 32);
   const counter = view.getUint32(33, false);
 
-  let aaguid: Bytes = new Uint8Array(0);
-  let credentialId: Bytes | null = null;
+  let aaguid: Uint8Array = new Uint8Array(0);
+  let credentialId: Uint8Array | null = null;
 
   if (withCredential) {
     if (authData.byteLength < 55) {

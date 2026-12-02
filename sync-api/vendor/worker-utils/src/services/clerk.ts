@@ -5,6 +5,7 @@ import {
   TokenVerificationErrorReason,
 } from '@clerk/backend/errors';
 import * as Sentry from '@sentry/cloudflare';
+import { ResponseError } from '../request/error';
 import { json } from '../request/json';
 
 export interface ClerkEnv {
@@ -43,6 +44,13 @@ export function clerkRejection(
 ): Response {
   const { error, status } = REJECTIONS[verdict.reason];
   return json<WorkerErrorBody>({ error }, status);
+}
+
+export function clerkError(
+  verdict: Extract<ClerkVerdict, { ok: false }>,
+): ResponseError {
+  const { error, status } = REJECTIONS[verdict.reason];
+  return new ResponseError(error, status);
 }
 
 export function bearerToken(header: string | null): string | null {

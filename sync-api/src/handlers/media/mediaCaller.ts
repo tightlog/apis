@@ -1,55 +1,39 @@
-import { json } from '@tightlog/worker-utils/request/json';
-import { getDb } from '../../db';
+import { createLibsqlDb } from '@tightlog/worker-utils/services/libsql';
+import { syncError } from '../../errors';
 import { SyncRepo } from '../../repo';
 import type { Env } from '../../types';
-import { authenticate } from '../../utils/authenticate';
-import type { SyncErrorBody } from '../../http';
+import type { SyncCaller } from '../../utils/authenticate';
 
-interface MediaCaller<UserId> {
-  userId: UserId;
+interface MediaAccess {
   bucket: R2Bucket;
   repo: SyncRepo;
 }
 
-async function authenticateMedia(
-  request: Request,
-  env: Env,
-): Promise<{ keyHash: string; bucket: R2Bucket; repo: SyncRepo } | Response> {
+export interface MediaCaller<UserId> extends MediaAccess {
+  userId: UserId;
+}
+
+function mediaAccess(env: Env): MediaAccess {
   const bucket = env.MEDIA;
   if (!bucket) {
-    return json<SyncErrorBody>({ error: 'media_unavailable' }, 503);
+    throw syncError('media_unavailable');
   }
 
-  const caller = await authenticate(request, env, env.MEDIA_RATE_LIMITER);
-  if (caller instanceof Response) {
-    return caller;
-  }
-
-  return { keyHash: caller.keyHash, bucket, repo: new SyncRepo(getDb(env)) };
+  return { bucket, repo: new SyncRepo(createLibsqlDb(env)) };
 }
 
 export async function mediaWriter(
-  request: Request,
   env: Env,
-): Promise<MediaCaller<string> | Response> {
-  const caller = await authenticateMedia(request, env);
-  if (caller instanceof Response) {
-    return caller;
-  }
-
-  const { keyHash, bucket, repo } = caller;
+  { keyHash }: SyncCaller,
+): Promise<MediaCaller<string>> {
+  const { bucket, repo } = mediaAccess(env);
   return { userId: await repo.ensureUserId(keyHash), bucket, repo };
 }
 
 export async function mediaReader(
-  request: Request,
   env: Env,
-): Promise<MediaCaller<string | null> | Response> {
-  const caller = await authenticateMedia(request, env);
-  if (caller instanceof Response) {
-    return caller;
-  }
-
-  const { keyHash, bucket, repo } = caller;
+  { keyHash }: SyncCaller,
+): Promise<MediaCaller<string | null>> {
+  const { bucket, repo } = mediaAccess(env);
   return { userId: await repo.getUserId(keyHash), bucket, repo };
 }

@@ -1,4 +1,3 @@
-import { json } from '@tightlog/worker-utils/request/json';
 import {
   fetchSubscriber,
   hasActiveEntitlement,
@@ -7,7 +6,7 @@ import {
 } from '@tightlog/worker-utils/services/revenuecat';
 import { isRevenueCatAppUserId, isStoreTransactionId } from '../revenuecat';
 import type { Env } from '../types';
-import type { SyncErrorBody } from '../http';
+import { syncError } from '../errors';
 
 const LOOKUP_TIMEOUT_MS = 5000;
 
@@ -17,18 +16,18 @@ export const revenueCatService = {
     appUserId: string,
     storeTransactionId: string,
     nowMs: number,
-  ): Promise<true | Response> => {
+  ): Promise<void> => {
     if (!isRevenueCatAppUserId(appUserId)) {
-      return json<SyncErrorBody>({ error: 'invalid_app_user_id' }, 400);
+      throw syncError('invalid_app_user_id');
     }
 
     if (!storeTransactionId || !isStoreTransactionId(storeTransactionId)) {
-      return json<SyncErrorBody>({ error: 'transaction_required' }, 400);
+      throw syncError('transaction_required');
     }
 
     const settings = revenueCatSettings(env);
     if (!settings) {
-      return json<SyncErrorBody>({ error: 'not_configured' }, 501);
+      throw syncError('not_configured');
     }
 
     const lookup = await fetchSubscriber(
@@ -37,15 +36,15 @@ export const revenueCatService = {
       LOOKUP_TIMEOUT_MS,
     );
     if (lookup.status === 'not_found') {
-      return json<SyncErrorBody>({ error: 'unknown_customer' }, 404);
+      throw syncError('unknown_customer');
     }
 
     if (lookup.status === 'unavailable') {
-      return json<SyncErrorBody>({ error: 'revenuecat_unreachable' }, 502);
+      throw syncError('revenuecat_unreachable');
     }
 
     if (!hasActiveEntitlement(lookup.subscriber, settings, nowMs)) {
-      return json<SyncErrorBody>({ error: 'no_active_entitlement' }, 403);
+      throw syncError('no_active_entitlement');
     }
 
     if (
@@ -56,9 +55,7 @@ export const revenueCatService = {
         nowMs,
       )
     ) {
-      return json<SyncErrorBody>({ error: 'purchase_not_owned' }, 403);
+      throw syncError('purchase_not_owned');
     }
-
-    return true;
   },
 };

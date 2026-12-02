@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import type { SqlRow } from '@tightlog/worker-utils/services/libsql';
 import type { SyncTableName, SyncTableRow } from '../src/http';
-import { SYNC_TEXT_MAX } from '../src/http';
+import { SYNC_ROW_FIELDS, SYNC_TEXT_MAX } from '../src/http';
 import type { SanitizedRow } from '../src/tables';
+import { migratedDb } from './sqlite-db';
 import {
   dataColumns,
   MAX_FUTURE_SKEW_MS,
@@ -385,4 +386,19 @@ describe('catch_media rows', () => {
       }).kind,
     ).toBe('photo');
   });
+});
+
+describe('data columns', () => {
+  test.each(Object.keys(SYNC_ROW_FIELDS))(
+    'every %s field maps to a column the migrations create',
+    async table => {
+      const { client } = await migratedDb();
+      const { rows } = await client.execute(`PRAGMA table_info(${table})`);
+      const created = new Set(rows.map(row => row['name']));
+      // SAFETY: the keys of SYNC_ROW_FIELDS are the table names.
+      const columns = dataColumns(table as SyncTableName);
+
+      expect(columns.filter(column => !created.has(column))).toEqual([]);
+    },
+  );
 });

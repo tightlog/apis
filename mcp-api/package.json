@@ -11,7 +11,6 @@
     "dev": "wrangler dev --env staging",
     "types": "wrangler types --env production --include-runtime=false",
     "ts:check": "bun run types && tsc --noEmit",
-    "format:fix": "oxfmt",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "test": "TZ=UTC vitest run"
@@ -19,6 +18,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "@sentry/cloudflare": "10.67.0",
+    "@tightlog/conditions": "file:./vendor/conditions",
     "@tightlog/solunar": "file:./vendor/solunar",
     "@tightlog/worker-utils": "file:./vendor/worker-utils",
     "zod": "4.6.7",

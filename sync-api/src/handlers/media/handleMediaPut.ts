@@ -1,7 +1,8 @@
-import { bodyErrorResponse } from '@tightlog/worker-utils/request/body';
+import { bodyError } from '@tightlog/worker-utils/request/body';
 import { checkContentLength } from '@tightlog/worker-utils/request/size';
 import { clientKey } from '@tightlog/worker-utils/request/rate-limit';
 import { json } from '@tightlog/worker-utils/request/json';
+import { syncError } from '../../errors';
 import { sha256HexOfText } from '@tightlog/worker-utils/utils/sha256';
 import {
   parseContentAddressedBasename,
@@ -12,41 +13,39 @@ import {
 } from '../../http';
 import { MAX_IP_DAILY_UPLOAD_BYTES, mediaKey, utcDay } from '../../media';
 import type { SyncRepo } from '../../repo';
+import type { SyncCaller } from '../../utils/authenticate';
 import type { Env } from '../../types';
 import { mediaWriter } from './mediaCaller';
-import type { MediaPutResponse, SyncErrorBody } from '../../http';
+import type { MediaPutResponse } from '../../http';
 
 async function quotaRefusal(
   repo: SyncRepo,
   userId: string,
   declared: number,
-): Promise<Response> {
-  const quota =
+): Promise<never> {
+  throw syncError(
     mediaQuotaExceeded(await repo.mediaUsage(userId), declared) ??
-    'media_quota_bytes';
-  return json<SyncErrorBody>({ error: quota }, 413);
+      'media_quota_bytes',
+  );
 }
 
 export async function handleMediaPut(
   request: Request,
   env: Env,
+  caller: SyncCaller,
   basename: string,
 ): Promise<Response> {
   const parsed = parseContentAddressedBasename(basename);
 
   if (!parsed) {
-    return json<SyncErrorBody>({ error: 'invalid_basename' }, 400);
+    throw syncError('invalid_basename');
   }
 
-  const caller = await mediaWriter(request, env);
-
-  if (caller instanceof Response) {
-    return caller;
-  }
+  const { bucket, repo, userId } = await mediaWriter(env, caller);
 
   const length = checkContentLength(request, SYNC_MEDIA_MAX_BYTES);
   if (!length.ok) {
-    return bodyErrorResponse(
+    throw bodyError(
       length.reason === 'too_large'
         ? 'payload_too_large'
         : 'content_length_required',
@@ -54,11 +53,10 @@ export async function handleMediaPut(
   }
 
   if (!request.body || request.headers.get('content-length') === '0') {
-    return json<SyncErrorBody>({ error: 'body_required' }, 400);
+    throw syncError('body_required');
   }
 
   const declared = Number(request.headers.get('content-length'));
-  const { bucket, repo, userId } = caller;
 
   const reserved = await repo.reserveMediaObject(
     userId,
@@ -88,7 +86,7 @@ export async function handleMediaPut(
     ))
   ) {
     await release();
-    return json<SyncErrorBody>({ error: 'media_quota_daily' }, 429);
+    throw syncError('media_quota_daily');
   }
 
   const releaseAll = async (): Promise<void> => {
@@ -108,7 +106,7 @@ export async function handleMediaPut(
     // The R2 binding puts the R2 error code at the end of the message. 10037
     // is BadDigest: the body does not match the sha256 given with the put.
     if (error instanceof Error && error.message.endsWith('(10037)')) {
-      return json<SyncErrorBody>({ error: 'checksum_mismatch' }, 422);
+      throw syncError('checksum_mismatch');
     }
 
     throw error;
@@ -116,7 +114,7 @@ export async function handleMediaPut(
 
   if (!stored) {
     await releaseAll();
-    return json<SyncErrorBody>({ error: 'upload_failed' }, 500);
+    throw syncError('upload_failed');
   }
 
   await repo.upsertMediaObject(userId, {

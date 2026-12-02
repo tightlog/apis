@@ -6,6 +6,7 @@ import {
   mediaContentType,
 } from '@tightlog/worker-utils/http/media';
 import type { MediaExtension } from '@tightlog/worker-utils/http/media';
+import { z } from 'zod';
 
 export const SYNC_KEY_PREFIX = 'logbook-key-';
 
@@ -337,3 +338,39 @@ export function parseContentAddressedBasename(
 
   return { sha256, contentType: mediaContentType(basename) };
 }
+
+export function pullResponseSchema<Row extends z.ZodType>(row: Row) {
+  return z.object({
+    items: z.array(row),
+    nextSince: z.number().nullable().exactOptional(),
+  });
+}
+
+export function pushBodySchema<Row extends z.ZodType>(row: Row) {
+  return z.object({ items: z.array(row) });
+}
+
+export const registerResponseSchema = z.object({
+  userId: z.string(),
+  hasKeyEscrow: z.boolean(),
+}) satisfies z.ZodType<RegisterResponse>;
+
+export const identitySummarySchema = z.object({
+  known: z.boolean(),
+  catches: z.number(),
+}) satisfies z.ZodType<IdentitySummary>;
+
+export const mediaStatusResponseSchema = z.object({
+  missing: z.array(z.string()),
+  usage: z.object({ bytes: z.number(), objects: z.number() }).exactOptional(),
+}) satisfies z.ZodType<MediaStatusResponse>;
+
+export const recoveryNoticesResponseSchema = z.object({
+  items: z.array(
+    z.object({
+      id: z.string(),
+      kind: z.string(),
+      createdAt: z.string(),
+    }),
+  ),
+});

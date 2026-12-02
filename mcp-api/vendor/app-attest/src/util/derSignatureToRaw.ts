@@ -1,7 +1,6 @@
 import { AttestError } from '../attest-error';
-import type { Bytes } from '../types/bytes';
 
-export function derSignatureToRaw(der: Bytes): Bytes {
+export function derSignatureToRaw(der: Uint8Array): Uint8Array {
   let offset = 0;
   if (der[offset++] !== 0x30) {
     throw new AttestError('signature is not a DER sequence');

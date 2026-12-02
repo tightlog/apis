@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { ResponseError } from '@tightlog/worker-utils/request/error';
 import { canClaimRevenueCatId } from '../src/revenuecat';
 import { revenueCatService } from '../src/services/revenuecat-service';
 import type { Env } from '../src/types';
@@ -32,8 +33,17 @@ function envWithout(...keys: (keyof Env)[]): Env {
   return next;
 }
 
-function statusOf(result: true | Response): number | null {
-  return result instanceof Response ? result.status : null;
+async function verdict(check: Promise<void>): Promise<number | 'verified'> {
+  try {
+    await check;
+    return 'verified';
+  } catch (error) {
+    if (error instanceof ResponseError) {
+      return error.status;
+    }
+
+    throw error;
+  }
 }
 
 function entitledSubscriber(txn = TXN) {
@@ -91,50 +101,43 @@ describe('canClaimRevenueCatId', () => {
 
 describe('verifyPurchaseIdentity', () => {
   test('is unconfigured without the secret rather than open', async () => {
-    const result = await revenueCatService.verifyPurchaseIdentity(
-      envWithout('REVENUECAT_SECRET_KEY'),
-      APP_USER_ID,
-      TXN,
-      NOW,
+    const result = await verdict(
+      revenueCatService.verifyPurchaseIdentity(
+        envWithout('REVENUECAT_SECRET_KEY'),
+        APP_USER_ID,
+        TXN,
+        NOW,
+      ),
     );
-    expect(statusOf(result)).toBe(501);
+    expect(result).toBe(501);
   });
 
   test('rejects a malformed app user id before calling out', async () => {
     const fetchSpy = stubFetch(new Response('{}'));
-    const result = await revenueCatService.verifyPurchaseIdentity(
-      env(),
-      '../evil',
-      TXN,
-      NOW,
+    const result = await verdict(
+      revenueCatService.verifyPurchaseIdentity(env(), '../evil', TXN, NOW),
     );
-    expect(statusOf(result)).toBe(400);
+    expect(result).toBe(400);
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   test('refuses when no transaction id proves ownership', async () => {
     const fetchSpy = stubFetch(new Response('{}'));
-    const result = await revenueCatService.verifyPurchaseIdentity(
-      env(),
-      APP_USER_ID,
-      '',
-      NOW,
+    const result = await verdict(
+      revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, '', NOW),
     );
-    expect(statusOf(result)).toBe(400);
+    expect(result).toBe(400);
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   test('an unknown customer is a 404, not an adoption', async () => {
     stubFetch(new Response('{}', { status: 404 }));
-    const result = await revenueCatService.verifyPurchaseIdentity(
-      env(),
-      APP_USER_ID,
-      TXN,
-      NOW,
+    const result = await verdict(
+      revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
     );
-    expect(statusOf(result)).toBe(404);
+    expect(result).toBe(404);
   });
 
   test('a real but un-entitled customer is refused', async () => {
@@ -147,37 +150,28 @@ describe('verifyPurchaseIdentity', () => {
       }),
     );
 
-    const result = await revenueCatService.verifyPurchaseIdentity(
-      env(),
-      APP_USER_ID,
-      TXN,
-      NOW,
+    const result = await verdict(
+      revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
     );
-    expect(statusOf(result)).toBe(403);
+    expect(result).toBe(403);
   });
 
   test('an entitled customer whose purchase the caller does not hold is refused', async () => {
     stubFetch(Response.json(entitledSubscriber('victims-txn')));
 
-    const result = await revenueCatService.verifyPurchaseIdentity(
-      env(),
-      APP_USER_ID,
-      TXN,
-      NOW,
+    const result = await verdict(
+      revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
     );
-    expect(statusOf(result)).toBe(403);
+    expect(result).toBe(403);
   });
 
   test('an entitled customer who holds the purchase verifies', async () => {
     const fetchSpy = stubFetch(Response.json(entitledSubscriber()));
 
-    const result = await revenueCatService.verifyPurchaseIdentity(
-      env(),
-      APP_USER_ID,
-      TXN,
-      NOW,
+    const result = await verdict(
+      revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
     );
-    expect(result).toBe(true);
+    expect(result).toBe('verified');
 
     const firstCall = fetchSpy.mock.calls[0];
     if (firstCall === undefined) {
@@ -197,12 +191,9 @@ describe('verifyPurchaseIdentity', () => {
 
   test('a RevenueCat outage fails', async () => {
     stubFetch(new Error('network down'));
-    const result = await revenueCatService.verifyPurchaseIdentity(
-      env(),
-      APP_USER_ID,
-      TXN,
-      NOW,
+    const result = await verdict(
+      revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
     );
-    expect(statusOf(result)).toBe(502);
+    expect(result).toBe(502);
   });
 });

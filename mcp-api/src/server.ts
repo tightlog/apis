@@ -26,6 +26,7 @@ interface ToolConfig<Input extends ToolInputSchema> {
   inputSchema: Input;
   run: (input: ToolArguments<Input>) => object | Promise<object>;
   readsUpstream?: boolean;
+  cache?: boolean;
 }
 
 function tool<Input extends ToolInputSchema>({
@@ -33,6 +34,7 @@ function tool<Input extends ToolInputSchema>({
   inputSchema,
   run,
   readsUpstream = true,
+  cache = true,
 }: ToolConfig<Input>): RegisterTool {
   const schema: ToolInputSchema = inputSchema;
   return (server, name) => {
@@ -47,7 +49,7 @@ function tool<Input extends ToolInputSchema>({
         // SAFETY: the SDK parses the arguments with inputSchema before it calls the handler.
         const input = args as ToolArguments<Input>;
         return toolResult(
-          readsUpstream ? await cachedTool(name, input, run) : await run(input),
+          cache ? await cachedTool(name, input, run) : await run(input),
         );
       },
     );
@@ -61,6 +63,7 @@ const tools = {
     inputSchema: solunarInput,
     run: solunar,
     readsUpstream: false,
+    cache: false,
   }),
 
   get_current_conditions: tool({

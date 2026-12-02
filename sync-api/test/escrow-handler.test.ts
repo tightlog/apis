@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Db } from '@tightlog/worker-utils/services/libsql';
-import { handleEscrowKey } from '../src/handlers/escrow/handleEscrowKey';
 import { decryptKeyEscrow } from '../src/key-escrow';
 import { SyncRepo } from '../src/repo';
 import {
+  callSync,
   keyHashOf,
   syncKey,
   syncRequest,
@@ -13,8 +13,9 @@ import { migratedDb } from './sqlite-db';
 
 const holder = vi.hoisted(() => ({ db: null as Db | null }));
 
-vi.mock('../src/db', () => ({
-  getDb: () => holder.db,
+vi.mock('@tightlog/worker-utils/services/libsql', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  createLibsqlDb: () => holder.db,
 }));
 
 const KEY = syncKey('e');
@@ -29,7 +30,7 @@ beforeEach(async () => {
 });
 
 function escrow(secret: string): Promise<Response> {
-  return handleEscrowKey(
+  return callSync(
     syncRequest('/v1/sync/escrow-key', { key: KEY }),
     testEnv({ KEY_ESCROW_SECRET: secret }),
   );

@@ -1,4 +1,3 @@
-import type { Bytes } from '../types/bytes';
 import { timingSafeEqualBytes } from './timingSafeEqualBytes';
 
 const encoder = new TextEncoder();
@@ -16,7 +15,7 @@ export const AAGUID_DEV = encoder.encode('appattestdevelop');
  * production AAGUID.
  */
 export function aaguidAllowed(
-  aaguid: Bytes,
+  aaguid: Uint8Array,
   attestEnv: 'production' | 'development',
 ): boolean {
   if (attestEnv === 'production') {

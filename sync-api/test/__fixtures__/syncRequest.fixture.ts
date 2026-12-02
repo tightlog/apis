@@ -1,4 +1,5 @@
 import { sha256HexOfText } from '@tightlog/worker-utils/utils/sha256';
+import { handler } from '../../src/handler';
 import type { Env } from '../../src/types';
 
 export function syncKey(seed: string): string {
@@ -59,4 +60,10 @@ export function recordingLimiter(
       return Promise.resolve({ success: !blocked.has(key) });
     },
   };
+}
+
+export function callSync(request: Request, env: Env): Promise<Response> {
+  // SAFETY: the sync handlers use only waitUntil from the execution context.
+  const ctx = { waitUntil: () => {} } as unknown as ExecutionContext;
+  return handler.fetch(request, env, ctx);
 }

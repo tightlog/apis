@@ -1,21 +1,16 @@
 import { json } from '@tightlog/worker-utils/request/json';
-import { getDb } from '../../db';
+import { createLibsqlDb } from '@tightlog/worker-utils/services/libsql';
+import type { IdentitySummary } from '../../http';
 import { SyncRepo } from '../../repo';
 import type { Env } from '../../types';
-import { authenticate } from '../../utils/authenticate';
-import type { IdentitySummary } from '../../http';
+import type { SyncCaller } from '../../utils/authenticate';
 
 export async function handleIdentityProbe(
-  request: Request,
   env: Env,
+  { keyHash }: SyncCaller,
 ): Promise<Response> {
-  const caller = await authenticate(request, env, env.SYNC_RATE_LIMITER);
-  if (caller instanceof Response) {
-    return caller;
-  }
-
-  const { keyHash } = caller;
-
-  const summary = await new SyncRepo(getDb(env)).getIdentitySummary(keyHash);
+  const summary = await new SyncRepo(createLibsqlDb(env)).getIdentitySummary(
+    keyHash,
+  );
   return json<IdentitySummary>(summary);
 }

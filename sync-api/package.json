@@ -12,7 +12,6 @@
     "migrate": "bun run scripts/migrate.ts",
     "types": "wrangler types --env production --include-runtime=false",
     "ts:check": "bun run types && tsc --noEmit",
-    "format:fix": "oxfmt",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "test": "vitest run"

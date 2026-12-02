@@ -8,14 +8,12 @@ import {
 import { sha256HexOfText } from '@tightlog/worker-utils/utils/sha256';
 import type { MediaStatusResponse, MediaUsage } from '../src/http';
 import type { Db } from '@tightlog/worker-utils/services/libsql';
-import { handleMediaGet } from '../src/handlers/media/handleMediaGet';
-import { handleMediaPut } from '../src/handlers/media/handleMediaPut';
-import { handleMediaStatus } from '../src/handlers/media/handleMediaStatus';
 import { MAX_IP_DAILY_UPLOAD_BYTES, utcDay } from '../src/media';
 import { SyncRepo } from '../src/repo';
 import { stubBucket } from './__fixtures__/mediaBucket.fixture';
 import type { StubBucket } from './__fixtures__/mediaBucket.fixture';
 import {
+  callSync,
   jsonRequest,
   keyHashOf,
   syncKey,
@@ -26,8 +24,9 @@ import { migratedDb } from './sqlite-db';
 
 const holder = vi.hoisted(() => ({ db: null as Db | null }));
 
-vi.mock('../src/db', () => ({
-  getDb: () => holder.db,
+vi.mock('@tightlog/worker-utils/services/libsql', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  createLibsqlDb: () => holder.db,
 }));
 
 const KEY = syncKey('1');
@@ -50,7 +49,7 @@ beforeEach(async () => {
 });
 
 function put(key: string, bucket: R2Bucket = store.bucket): Promise<Response> {
-  return handleMediaPut(
+  return callSync(
     syncRequest(`/v1/sync/media/${basename}`, {
       key,
       method: 'PUT',
@@ -61,7 +60,6 @@ function put(key: string, bucket: R2Bucket = store.bucket): Promise<Response> {
       },
     }),
     testEnv({ MEDIA: bucket }),
-    basename,
   );
 }
 
@@ -238,10 +236,9 @@ describe('SyncRepo.reserveMediaObject', () => {
 
 describe('read-only media requests', () => {
   test('GET with an unknown key is a 404 and creates no user', async () => {
-    const response = await handleMediaGet(
+    const response = await callSync(
       syncRequest(`/v1/sync/media/${basename}`, { key: KEY, method: 'GET' }),
       testEnv({ MEDIA: store.bucket }),
-      basename,
     );
 
     expect(response.status).toBe(404);
@@ -250,7 +247,7 @@ describe('read-only media requests', () => {
   });
 
   test('status with an unknown key reports every name missing and creates no user', async () => {
-    const response = await handleMediaStatus(
+    const response = await callSync(
       jsonRequest('/v1/sync/media/status', KEY, { names: [basename] }),
       testEnv({ MEDIA: store.bucket }),
     );
@@ -274,7 +271,7 @@ describe('read-only media requests', () => {
       },
     );
 
-    const response = await handleMediaStatus(
+    const response = await callSync(
       jsonRequest('/v1/sync/media/status', KEY, { names: [basename] }),
       testEnv({ MEDIA: store.bucket }),
     );

@@ -1,23 +1,16 @@
 import { json } from '@tightlog/worker-utils/request/json';
-import { getDb } from '../../db';
+import { createLibsqlDb } from '@tightlog/worker-utils/services/libsql';
+import type { RecoveryNoticesResponse } from '../../http';
 import { SyncRepo } from '../../repo';
 import type { Env } from '../../types';
-import { authenticate } from '../../utils/authenticate';
-import type { RecoveryNoticesResponse } from '../../http';
+import type { SyncCaller } from '../../utils/authenticate';
 
 export async function handleRecoveryNoticesPull(
-  request: Request,
   env: Env,
+  { keyHash }: SyncCaller,
 ): Promise<Response> {
-  const caller = await authenticate(request, env, env.SYNC_RATE_LIMITER);
-  if (caller instanceof Response) {
-    return caller;
-  }
-
-  const { keyHash } = caller;
-
-  const notices = await new SyncRepo(getDb(env)).listUnreadRecoveryNotices(
-    keyHash,
-  );
+  const notices = await new SyncRepo(
+    createLibsqlDb(env),
+  ).listUnreadRecoveryNotices(keyHash);
   return json<RecoveryNoticesResponse>({ items: notices });
 }

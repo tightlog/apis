@@ -1,6 +1,4 @@
-import type { Bytes } from '../types/bytes';
-
-export function timingSafeEqualBytes(a: Bytes, b: Bytes): boolean {
+export function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.byteLength !== b.byteLength) {
     return false;
   }

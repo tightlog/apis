@@ -237,9 +237,10 @@ describe('tools', () => {
 
     expect(fetchMock.mock.calls[0]?.[0]).toContain('forecast_days=2');
 
+    const forecast = 'hours' in result ? result.hours : [];
     expect({
-      count: result.hours?.length,
-      first: result.hours?.[0],
+      count: forecast.length,
+      first: forecast[0],
     }).toEqual({
       count: 24,
       first: {

@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/cloudflare';
 import type { WorkerErrorBody } from '../http/error-code';
 import type { HealthEnv } from '../request/health';
+import { ResponseError } from '../request/error';
 import { handleHealth, handleVersion } from '../request/health';
 import { json } from '../request/json';
 import type { DocsEnv } from '../request/openapi/docs';
@@ -9,7 +10,7 @@ import type { OpenApiDocument } from '../request/openapi/openapi';
 import { logError } from './log';
 import type { SentryEnv } from './sentry';
 
-export interface WorkerBaseEnv extends HealthEnv, SentryEnv {}
+export interface WorkerBaseEnv extends DocsEnv, HealthEnv, SentryEnv {}
 
 type FetchHandler<E> = (
   request: Request,
@@ -20,17 +21,6 @@ type FetchHandler<E> = (
 interface WorkerFetchOptions {
   name: string;
   openapi?: () => OpenApiDocument;
-}
-
-export class ResponseError extends Error {
-  readonly code: string;
-  readonly status: number;
-
-  constructor(code: string, status: number) {
-    super(code);
-    this.code = code;
-    this.status = status;
-  }
 }
 
 export function workerFetch<E extends HealthEnv & DocsEnv>(
@@ -60,7 +50,7 @@ export function workerFetch<E extends HealthEnv & DocsEnv>(
     } catch (error) {
       if (error instanceof ResponseError) {
         if (error.status >= 500) {
-          Sentry.captureException(error);
+          Sentry.captureException(error.cause ?? error);
         }
 
         return json<WorkerErrorBody<string>>(
@@ -69,12 +59,7 @@ export function workerFetch<E extends HealthEnv & DocsEnv>(
         );
       }
 
-      if (error instanceof URIError) {
-        return json<WorkerErrorBody>({ error: 'invalid_path' }, 400);
-      }
-
       logError(`unhandled ${name} error`, error);
-      Sentry.captureException(error);
       return json<WorkerErrorBody>({ error: 'internal_error' }, 500);
     }
   };

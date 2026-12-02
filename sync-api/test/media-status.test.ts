@@ -32,9 +32,12 @@ beforeEach(async () => {
   });
 });
 
-const status = workerFetch<Env>(request => handleMediaStatus(request, env), {
-  name: 'sync-api',
-});
+const status = workerFetch<Env>(
+  request => handleMediaStatus(request, env, { token: '', keyHash: '' }),
+  {
+    name: 'sync-api',
+  },
+);
 
 describe('handleMediaStatus', () => {
   test('lists the missing names and the stored usage', async () => {

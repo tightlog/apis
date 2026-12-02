@@ -1,82 +1,61 @@
-import {
-  attestGate,
-  attestRejection,
-} from '@tightlog/worker-utils/attest/gate';
+import { attestRequest } from '@tightlog/worker-utils/attest/gate';
+import { tursoAttestStoreFor } from '@tightlog/worker-utils/attest/turso';
+import { enforceRateLimit } from '@tightlog/worker-utils/request/rate-limit';
+import type { RouteContext } from '@tightlog/worker-utils/request/router';
+import { createLibsqlDb } from '@tightlog/worker-utils/services/libsql';
+import { syncBody } from '../../body';
+import { metaBodyLimit } from '../../constants/body-limits';
+import { syncError } from '../../errors';
 import { adoptPurchaseChallenge } from '../../http';
-import { tursoAttestStore } from '@tightlog/worker-utils/attest/turso';
-import { getDb } from '../../db';
 import { SyncRepo } from '../../repo';
 import { revenueCatService } from '../../services/revenuecat-service';
 import type { Env } from '../../types';
-import { authenticate } from '../../utils/authenticate';
-import { json } from '@tightlog/worker-utils/request/json';
-import { rateLimited } from '@tightlog/worker-utils/request/rate-limit';
-import { parseJsonBody } from '@tightlog/worker-utils/request/parse-body';
+import type { SyncCaller } from '../../utils/authenticate';
 import { adoptPurchaseSchema } from '../../validation/adopt';
-import { metaBodyLimit } from '../../constants/body-limits';
 import { adoptIdentity } from './adoptIdentity';
-import type { SyncErrorBody } from '../../http';
 
 export async function handleAdoptPurchase(
-  request: Request,
-  env: Env,
+  { request, env, route }: RouteContext<Env>,
+  { keyHash }: SyncCaller,
 ): Promise<Response> {
-  const caller = await authenticate(request, env, env.ADOPT_RATE_LIMITER);
-  if (caller instanceof Response) {
-    return caller;
-  }
-
-  const { keyHash } = caller;
-
-  const body = await parseJsonBody(request, metaBodyLimit, adoptPurchaseSchema);
-
-  if (body instanceof Response) {
-    return body;
-  }
-
-  const { appUserId, storeTransactionId } = body;
+  const { appUserId, storeTransactionId } = await syncBody(
+    request,
+    adoptPurchaseSchema,
+    metaBodyLimit,
+  );
 
   if (!appUserId) {
-    return json<SyncErrorBody>({ error: 'app_user_id_required' }, 400);
+    throw syncError('app_user_id_required');
   }
 
   if (!storeTransactionId) {
-    return json<SyncErrorBody>({ error: 'transaction_required' }, 400);
+    throw syncError('transaction_required');
   }
 
-  const db = getDb(env);
-  const gate = await attestGate(
+  const attested = await attestRequest({
+    request,
     env,
-    tursoAttestStore(db),
-    request.headers,
-    adoptPurchaseChallenge(appUserId, keyHash),
-  );
+    route,
+    store: tursoAttestStoreFor(env),
+    signed: adoptPurchaseChallenge(appUserId, keyHash),
+  });
 
-  if (!gate.ok) {
-    return attestRejection(gate, '/v1/sync/adopt-purchase');
+  if (attested instanceof Response) {
+    return attested;
   }
 
-  const limited = await rateLimited(env.ADOPT_RATE_LIMITER, appUserId);
-
-  if (limited) {
-    return limited;
-  }
-
-  const verified = await revenueCatService.verifyPurchaseIdentity(
+  await enforceRateLimit(env.ADOPT_RATE_LIMITER, appUserId);
+  await revenueCatService.verifyPurchaseIdentity(
     env,
     appUserId,
     storeTransactionId,
     Date.now(),
   );
 
-  if (verified instanceof Response) {
-    return verified;
-  }
-
-  const repo = new SyncRepo(db);
+  const repo = new SyncRepo(createLibsqlDb(env));
   const linked = await repo.getUserByRevenueCatId(appUserId);
   if (!linked) {
-    return json<SyncErrorBody>({ error: 'no_linked_identity' }, 404);
+    throw syncError('no_linked_identity');
   }
 
   return adoptIdentity(repo, linked, keyHash);

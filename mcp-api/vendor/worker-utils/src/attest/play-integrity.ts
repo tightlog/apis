@@ -1,4 +1,3 @@
-import { sha256HexOfText } from '../utils/sha256';
 import { z } from 'zod';
 import { commaList } from '../utils/comma-list';
 
@@ -63,7 +62,7 @@ interface PlayIntegrityEnv {
 }
 
 type PlayIntegrityGate =
-  | { ok: true; tokenHash: string }
+  | { ok: true }
   | { ok: false; status: 401 | 503; error: PlayIntegrityReason };
 
 interface CachedToken {
@@ -474,7 +473,7 @@ export async function verifyPlayIntegrityToken(options: {
       return { ok: false, status: 401, error: judged.error };
     }
 
-    return { ok: true, tokenHash: await sha256HexOfText(options.token) };
+    return { ok: true };
   } catch (error) {
     if (error instanceof PlayIntegrityError) {
       return {

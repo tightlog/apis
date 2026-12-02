@@ -1,14 +1,10 @@
-import * as Sentry from '@sentry/cloudflare';
-import {
-  handleAttestChallenge,
-  handleAttestRegister,
-} from '@tightlog/worker-utils/attest/gate';
-import { tursoAttestStore } from '@tightlog/worker-utils/attest/turso';
-import { json } from '@tightlog/worker-utils/request/json';
-import { pathPattern } from '@tightlog/worker-utils/request/path';
-import { workerFetch } from '@tightlog/worker-utils/worker/fetch';
-import { MEDIA_SWEEP_CRON } from './cron';
-import { getDb } from './db';
+import { attestRoutes } from '@tightlog/worker-utils/attest/routes';
+import { tursoAttestStoreFor } from '@tightlog/worker-utils/attest/turso';
+import { endpoint, withGate } from '@tightlog/worker-utils/request/router';
+import type { RouteTable } from '@tightlog/worker-utils/request/router';
+import { createLibsqlDb } from '@tightlog/worker-utils/services/libsql';
+import { defineWorker } from '@tightlog/worker-utils/worker/define';
+import { scheduledWithMonitor } from '@tightlog/worker-utils/worker/fetch';
 import { handleAdoptPurchase } from './handlers/adopt/handleAdoptPurchase';
 import { handleEscrowKey } from './handlers/escrow/handleEscrowKey';
 import { handleEscrowKeyDelete } from './handlers/escrow/handleEscrowKeyDelete';
@@ -21,97 +17,105 @@ import { handlePush } from './handlers/push/handlePush';
 import { handleRecoveryNoticesAck } from './handlers/recovery/handleRecoveryNoticesAck';
 import { handleRecoveryNoticesPull } from './handlers/recovery/handleRecoveryNoticesPull';
 import { handleRegister } from './handlers/register/handleRegister';
-import type { SyncErrorBody } from './http';
 import { syncOpenApi } from './openapi';
 import { SyncRepo } from './repo';
 import { sweepUnreferencedMedia } from './scheduled/sweepUnreferencedMedia';
 import type { Env } from './types';
+import { requireSchemaVersion } from './schema';
+import { syncCaller } from './utils/authenticate';
 
-const MEDIA_PATH = pathPattern('/v1/sync/media/:basename');
-const TABLE_PATH = pathPattern('/v1/sync/:table');
+const synced = syncCaller(env => env.SYNC_RATE_LIMITER);
 
-type Route = (request: Request, env: Env) => Response | Promise<Response>;
+const currentSchema: typeof synced = route => {
+  requireSchemaVersion(route.request);
+  return synced(route);
+};
 
-const ROUTES = new Map<string, Route>([
-  [`POST /v1/sync/register`, handleRegister],
-  [`POST /v1/sync/adopt-purchase`, handleAdoptPurchase],
-  [`GET /v1/sync/identity`, handleIdentityProbe],
-  [`POST /v1/sync/escrow-key`, handleEscrowKey],
-  [`DELETE /v1/sync/escrow-key`, handleEscrowKeyDelete],
-  [`GET /v1/sync/recovery-notices`, handleRecoveryNoticesPull],
-  [`POST /v1/sync/recovery-notices/ack`, handleRecoveryNoticesAck],
-  [`POST /v1/sync/media/status`, handleMediaStatus],
-]);
+const media = syncCaller(env => env.MEDIA_RATE_LIMITER);
 
-async function dispatch(
-  request: Request,
-  env: Env,
-  ctx: ExecutionContext,
-): Promise<Response> {
-  const url = new URL(request.url);
-  const { pathname } = url;
-  const { method } = request;
+const adopter = syncCaller(env => env.ADOPT_RATE_LIMITER);
 
-  if (pathname === '/attest/challenge' && method === 'POST') {
-    return handleAttestChallenge(request, env, tursoAttestStore(getDb(env)));
-  }
+export const routes: RouteTable<Env> = [
+  ...attestRoutes<Env>({ store: tursoAttestStoreFor }),
+  endpoint(
+    'POST /v1/sync/register',
+    withGate(synced, ({ request, env }, caller) =>
+      handleRegister(request, env, caller),
+    ),
+  ),
+  endpoint(
+    'POST /v1/sync/adopt-purchase',
+    withGate(adopter, handleAdoptPurchase),
+  ),
+  endpoint(
+    'GET /v1/sync/identity',
+    withGate(synced, ({ env }, caller) => handleIdentityProbe(env, caller)),
+  ),
+  endpoint(
+    'POST /v1/sync/escrow-key',
+    withGate(synced, ({ env }, caller) => handleEscrowKey(env, caller)),
+  ),
+  endpoint(
+    'DELETE /v1/sync/escrow-key',
+    withGate(synced, ({ env }, caller) => handleEscrowKeyDelete(env, caller)),
+  ),
+  endpoint(
+    'GET /v1/sync/recovery-notices',
+    withGate(synced, ({ env }, caller) =>
+      handleRecoveryNoticesPull(env, caller),
+    ),
+  ),
+  endpoint(
+    'POST /v1/sync/recovery-notices/ack',
+    withGate(synced, ({ request, env }, caller) =>
+      handleRecoveryNoticesAck(request, env, caller),
+    ),
+  ),
+  endpoint(
+    'POST /v1/sync/media/status',
+    withGate(media, ({ request, env }, caller) =>
+      handleMediaStatus(request, env, caller),
+    ),
+  ),
+  endpoint(
+    'PUT /v1/sync/media/:basename',
+    withGate(media, ({ request, env, params }, caller) =>
+      handleMediaPut(request, env, caller, params.basename),
+    ),
+  ),
+  endpoint(
+    'GET /v1/sync/media/:basename',
+    withGate(media, ({ request, env, params }, caller) =>
+      handleMediaGet(request, env, caller, params.basename),
+    ),
+  ),
+  endpoint(
+    'GET /v1/sync/:table',
+    withGate(currentSchema, ({ env, params, url }, caller) =>
+      handlePull(env, caller, params.table, url),
+    ),
+  ),
+  endpoint(
+    'POST /v1/sync/:table',
+    withGate(currentSchema, ({ request, env, params, ctx }, caller) =>
+      handlePush(request, env, caller, params.table, ctx),
+    ),
+  ),
+];
 
-  if (pathname === '/attest/register' && method === 'POST') {
-    return handleAttestRegister(request, env, tursoAttestStore(getDb(env)));
-  }
-
-  const route = ROUTES.get(`${method} ${pathname}`);
-
-  if (route) {
-    return route(request, env);
-  }
-
-  const mediaBasename = MEDIA_PATH.exec(pathname)?.[1];
-  if (mediaBasename) {
-    const basename = decodeURIComponent(mediaBasename);
-
-    if (method === 'PUT') {
-      return handleMediaPut(request, env, basename);
-    }
-
-    if (method === 'GET') {
-      return handleMediaGet(request, env, basename);
-    }
-  }
-
-  const tableName = TABLE_PATH.exec(pathname)?.[1];
-  if (tableName) {
-    const table = decodeURIComponent(tableName);
-
-    if (method === 'GET') {
-      return handlePull(request, env, table, url);
-    }
-
-    if (method === 'POST') {
-      return handlePush(request, env, table, ctx);
-    }
-  }
-
-  return json<SyncErrorBody>({ error: 'not_found' }, 404);
-}
-
-export const handler = {
-  fetch: workerFetch(dispatch, { name: 'sync', openapi: syncOpenApi }),
-
-  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
-    await Sentry.withMonitor(
-      'sync-media-sweep',
-      () =>
-        sweepUnreferencedMedia(
-          new SyncRepo(getDb(env)),
-          env.MEDIA,
-          controller.scheduledTime,
-        ),
-      {
-        schedule: { type: 'crontab', value: MEDIA_SWEEP_CRON },
-        checkinMargin: 10,
-        maxRuntime: 15,
-      },
-    );
-  },
-} satisfies ExportedHandler<Env>;
+export const handler = defineWorker<Env>({
+  name: 'sync',
+  routes,
+  openapi: syncOpenApi,
+  scheduled: scheduledWithMonitor<Env>(
+    'sync-media-sweep',
+    async (controller, env) => {
+      await sweepUnreferencedMedia(
+        new SyncRepo(createLibsqlDb(env)),
+        env.MEDIA,
+        controller.scheduledTime,
+      );
+    },
+    { checkinMargin: 10, maxRuntime: 15 },
+  ),
+});

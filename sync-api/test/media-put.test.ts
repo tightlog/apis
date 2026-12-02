@@ -62,7 +62,12 @@ function useBucket(bucket: R2Bucket): void {
 
 const put = workerFetch<Env>(
   request =>
-    handleMediaPut(request, env, new URL(request.url).pathname.slice(1)),
+    handleMediaPut(
+      request,
+      env,
+      { token: '', keyHash: '' },
+      new URL(request.url).pathname.slice(1),
+    ),
   { name: 'sync-api' },
 );
 

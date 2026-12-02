@@ -1,4 +1,8 @@
 import {
+  attestApiRoutes,
+  attestSecurityScheme,
+} from '@tightlog/worker-utils/attest/routes';
+import {
   jsonSchema,
   openApiDocument,
 } from '@tightlog/worker-utils/request/openapi/openapi';
@@ -18,18 +22,7 @@ import { registerSchema } from './validation/register';
 const KEY = ['syncKey'];
 
 const ROUTES: ApiRoute[] = [
-  {
-    method: 'POST',
-    path: '/attest/challenge',
-    summary: 'Get an App Attest challenge',
-    auth: [],
-  },
-  {
-    method: 'POST',
-    path: '/attest/register',
-    summary: 'Register an App Attest key',
-    auth: [],
-  },
+  ...attestApiRoutes,
   {
     method: 'POST',
     path: '/v1/sync/register',
@@ -126,13 +119,7 @@ export function syncOpenApi(): OpenApiDocument {
         scheme: 'bearer',
         description: 'The device sync key.',
       },
-      attest: {
-        type: 'apiKey',
-        in: 'header',
-        name: 'x-attest-assertion',
-        description:
-          'App Attest (x-attest-key-id and x-attest-assertion) or Play Integrity (x-play-integrity and x-play-install-id).',
-      },
+      attest: attestSecurityScheme,
     },
     ROUTES,
   );

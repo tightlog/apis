@@ -1,6 +1,4 @@
-import type { Bytes } from '../types/bytes';
-
-export function base64ToBytes(b64: string): Bytes {
+export function base64ToBytes(b64: string): Uint8Array {
   const binary = atob(b64);
   const bytes = new Uint8Array(binary.length);
 

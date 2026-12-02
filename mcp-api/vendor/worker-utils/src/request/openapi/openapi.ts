@@ -198,29 +198,6 @@ export function openApiDocument(
   };
 }
 
-const ROUTE_LITERAL =
-  /['`](?:(?:GET|POST|PUT|PATCH|DELETE) )?(\/(?:v1|api|attest|webhook|notifications|mcp)(?:\/[\w:-]+)*)['`]/g;
-
-export function routeTablePaths(sources: readonly string[]): string[] {
-  const paths = new Set<string>();
-  for (const source of sources) {
-    for (const match of source.matchAll(ROUTE_LITERAL)) {
-      paths.add(openApiPath(match[1] ?? ''));
-    }
-  }
-
-  return [...paths].sort();
-}
-
-export function documentedPaths(routes: readonly ApiRoute[]): string[] {
-  return [...new Set(routes.map(route => openApiPath(route.path)))].sort();
-}
-
-export function routeTableSources(files: Record<string, string>): string[] {
-  return Object.entries(files)
-    .filter(
-      ([name]) => !name.endsWith('/openapi.ts') && !name.includes('/services/'),
-    )
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([, source]) => source);
+export function documentedRoutes(routes: readonly ApiRoute[]): string[] {
+  return routes.map(route => `${route.method} ${route.path}`).sort();
 }

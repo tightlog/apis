@@ -91,71 +91,29 @@ function codec(field: SyncField): Omit<Field, 'column'> {
   }
 }
 
-const COLUMNS = {
-  catches: {
-    species: 'species',
-    weightKg: 'weight_kg',
-    lengthCm: 'length_cm',
-    caughtAt: 'caught_at',
-    spotId: 'spot_id',
-    sessionId: 'session_id',
-    method: 'method',
-    weather: 'weather',
-    airTempC: 'air_temp_c',
-    windKph: 'wind_kph',
-    pressureHpa: 'pressure_hpa',
-    latitude: 'latitude',
-    longitude: 'longitude',
-    released: 'released',
-    landed: 'landed',
-    pinned: 'pinned',
-    bait: 'bait',
-    hookBait: 'hook_bait',
-    peg: 'peg',
-    swim: 'swim',
-    depthM: 'depth_m',
-    distanceM: 'distance_m',
-    rigId: 'rig_uuid',
-    notes: 'notes',
-    createdAt: 'created_at',
-  },
-  spots: {
-    name: 'name',
-    waterType: 'water_type',
-    waterBody: 'water_body',
-    latitude: 'latitude',
-    longitude: 'longitude',
-    notes: 'notes',
-    createdAt: 'created_at',
-  },
-  sessions: {
-    name: 'name',
-    startedAt: 'started_at',
-    endedAt: 'ended_at',
-    notes: 'notes',
-    rodCount: 'rod_count',
-    setup: 'setup',
-    createdAt: 'created_at',
-  },
-  catch_media: {
-    catchId: 'catch_id',
-    basename: 'basename',
-    kind: 'kind',
-    position: 'position',
-    createdAt: 'created_at',
-  },
+const RENAMED_COLUMNS = {
+  spots: {},
+  sessions: {},
+  catches: { rigId: 'rig_uuid' },
+  catch_media: {},
 } satisfies {
-  [T in SyncTableName]: Record<keyof (typeof SYNC_ROW_FIELDS)[T], string>;
+  [T in SyncTableName]: Partial<
+    Record<keyof (typeof SYNC_ROW_FIELDS)[T], string>
+  >;
 };
+
+function snakeCase(name: string): string {
+  return name.replaceAll(/[A-Z]/g, letter => `_${letter.toLowerCase()}`);
+}
 
 function buildFields(
   table: SyncTableName,
 ): readonly (readonly [string, Field])[] {
-  const columns: Record<string, string> = COLUMNS[table];
+  const renamed: Record<string, string | undefined> = RENAMED_COLUMNS[table];
   const spec: Record<string, SyncField> = SYNC_ROW_FIELDS[table];
   return Object.entries(spec).map(([name, field]) => [
     name,
-    { column: columns[name] ?? name, ...codec(field) },
+    { column: renamed[name] ?? snakeCase(name), ...codec(field) },
   ]);
 }
 

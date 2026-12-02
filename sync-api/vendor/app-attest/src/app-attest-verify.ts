@@ -4,7 +4,6 @@ import { SubjectPublicKeyInfo } from '@peculiar/asn1-x509';
 import { decode as cborDecode } from 'cbor-x';
 import { z } from 'zod';
 import { AttestError } from './attest-error';
-import type { Bytes } from './types/bytes';
 import { aaguidAllowed } from './util/aaguidAllowed';
 import { base64ToBytes } from './util/base64ToBytes';
 import { bytesToBase64 } from './util/bytesToBase64';
@@ -43,7 +42,7 @@ const assertionCbor = z.object({
   authenticatorData: bytes,
 });
 
-function appIdHash(teamId: string, bundleId: string): Promise<Bytes> {
+function appIdHash(teamId: string, bundleId: string): Promise<Uint8Array> {
   return sha256(encoder.encode(`${teamId}.${bundleId}`));
 }
 

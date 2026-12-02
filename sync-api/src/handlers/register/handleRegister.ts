@@ -1,34 +1,25 @@
-import type { RegisterResponse, SyncErrorBody } from '../../http';
+import type { RegisterResponse } from '../../http';
 import { json } from '@tightlog/worker-utils/request/json';
-import { parseJsonBody } from '@tightlog/worker-utils/request/parse-body';
-import { getDb } from '../../db';
+import { createLibsqlDb } from '@tightlog/worker-utils/services/libsql';
+import { syncBody } from '../../body';
+import { syncError } from '../../errors';
 import type { UserMeta } from '../../repo';
 import { SyncRepo } from '../../repo';
 import { canClaimRevenueCatId } from '../../revenuecat';
 import { clerkService } from '../../services/clerk-service';
 import type { Env } from '../../types';
-import { authenticate } from '../../utils/authenticate';
+import type { SyncCaller } from '../../utils/authenticate';
 import { metaBodyLimit } from '../../constants/body-limits';
 import { registerSchema } from '../../validation/register';
 
 export async function handleRegister(
   request: Request,
   env: Env,
+  { keyHash }: SyncCaller,
 ): Promise<Response> {
-  const caller = await authenticate(request, env, env.SYNC_RATE_LIMITER);
-  if (caller instanceof Response) {
-    return caller;
-  }
+  const input = await syncBody(request, registerSchema, metaBodyLimit);
 
-  const { keyHash } = caller;
-
-  const input = await parseJsonBody(request, metaBodyLimit, registerSchema);
-
-  if (input instanceof Response) {
-    return input;
-  }
-
-  const repo = new SyncRepo(getDb(env));
+  const repo = new SyncRepo(createLibsqlDb(env));
   const [user, identity] = await Promise.all([
     repo.getOrCreateUser(keyHash),
     input.clerkToken
@@ -47,7 +38,7 @@ export async function handleRegister(
 
     const linkedElsewhere = await repo.getUserByClerkId(identity.clerkUserId);
     if (linkedElsewhere && linkedElsewhere.id !== user.id) {
-      return json<SyncErrorBody>({ error: 'clerk_linked_elsewhere' }, 409);
+      throw syncError('clerk_linked_elsewhere');
     }
 
     meta.clerkUserId = identity.clerkUserId;

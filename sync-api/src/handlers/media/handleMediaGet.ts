@@ -1,31 +1,27 @@
-import { json } from '@tightlog/worker-utils/request/json';
 import { r2Get } from '@tightlog/worker-utils/services/r2';
+import { syncError } from '../../errors';
 import { parseContentAddressedBasename } from '../../http';
 import { mediaKey } from '../../media';
 import type { Env } from '../../types';
+import type { SyncCaller } from '../../utils/authenticate';
 import { mediaReader } from './mediaCaller';
-import type { SyncErrorBody } from '../../http';
 
 export async function handleMediaGet(
   request: Request,
   env: Env,
+  caller: SyncCaller,
   basename: string,
 ): Promise<Response> {
   if (!parseContentAddressedBasename(basename)) {
-    return json<SyncErrorBody>({ error: 'invalid_basename' }, 400);
+    throw syncError('invalid_basename');
   }
 
-  const caller = await mediaReader(request, env);
-
-  if (caller instanceof Response) {
-    return caller;
+  const { userId, bucket } = await mediaReader(env, caller);
+  if (userId === null) {
+    throw syncError('not_found');
   }
 
-  if (caller.userId === null) {
-    return json<SyncErrorBody>({ error: 'not_found' }, 404);
-  }
-
-  return r2Get(caller.bucket, mediaKey(caller.userId, basename), request, {
+  return r2Get(bucket, mediaKey(userId, basename), request, {
     cacheControl: 'private, max-age=31536000, immutable',
   });
 }

@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/app-attest-verify.ts"
+    ".": "./src/app-attest-verify.ts",
+    "./sha256": "./src/util/sha256.ts",
+    "./timing-safe-equal": "./src/util/timingSafeEqualBytes.ts"
   },
   "types": "./src/app-attest-verify.ts",
   "dependencies": {

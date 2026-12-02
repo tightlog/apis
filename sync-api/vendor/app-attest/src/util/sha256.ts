@@ -1,6 +1,6 @@
-import type { Bytes } from '../types/bytes';
-
-export async function sha256(...parts: Bytes[]): Promise<Bytes> {
+export async function sha256(
+  ...parts: Uint8Array[]
+): Promise<Uint8Array<ArrayBuffer>> {
   const total = parts.reduce((n, p) => n + p.byteLength, 0);
   const joined = new Uint8Array(total);
   let offset = 0;

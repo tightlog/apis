@@ -1,0 +1,13 @@
+{
+  "name": "@tightlog/conditions",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./pressure": "./src/pressure.ts",
+    "./river": "./src/river.ts",
+    "./tides": "./src/tides.ts",
+    "./wmo": "./src/wmo.ts"
+  },
+  "dependencies": {}
+}

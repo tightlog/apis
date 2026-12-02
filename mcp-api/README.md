@@ -2,13 +2,13 @@
 
 Cloudflare Worker that serves the coach's conditions tools over the
 [Model Context Protocol](https://modelcontextprotocol.io) (MCP). The cloud
-coach chat in `src/ai-api` is the MCP client.
+coach chat in `apps/ai-api` is the MCP client.
 
 ## Tools
 
 | Tool                     | Input                                      | Source                       |
 | ------------------------ | ------------------------------------------ | ---------------------------- |
-| `get_solunar`            | `utcOffsetMinutes`, `days` (1-7)           | `src/solunar`                |
+| `get_solunar`            | `utcOffsetMinutes`, `days` (1-7)           | `packages/solunar`           |
 | `get_current_conditions` | `latitude`, `longitude`                    | Open-Meteo forecast          |
 | `get_hourly_forecast`    | `latitude`, `longitude`, `dayOffset` (0-6) | Open-Meteo forecast          |
 | `get_weather_forecast`   | `latitude`, `longitude`, `days` (1-7)      | Open-Meteo forecast          |
@@ -48,7 +48,7 @@ The on-device Apple model uses the same tools through
 - `{ context, call: { name, arguments } }` runs one tool and returns
   `{ result }`.
 
-`src/app/src/services/coach/coach-tools.ts` turns the declarations into AI SDK tools.
+`apps/app/src/services/coach/coach-tools.ts` turns the declarations into AI SDK tools.
 The route checks the attestation and then refunds the quota, because it calls
 no paid model.
 
@@ -93,4 +93,4 @@ bun run deploy:production
 
 From the repo root, `bun run deploy` deploys `mcp` before `ai`. CI:
 `.github/workflows/deploy-mcp-api.yml` deploys staging on a push to `main`
-that touches `src/mcp-api/**`. Production is a manual workflow_dispatch.
+that touches `apps/mcp-api/**`. Production is a manual workflow_dispatch.

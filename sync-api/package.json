@@ -2,7 +2,7 @@
   "name": "@tightlog/sync-api",
   "version": "0.1.0",
   "private": true,
-  "description": "Cloudflare Worker syncing the private logbook to per-user Turso (libsql) rows (Legend State syncedCrud client in src/app).",
+  "description": "Cloudflare Worker syncing the private logbook to per-user Turso (libsql) rows (Legend State syncedCrud client in apps/app).",
   "type": "module",
   "exports": {
     "./http": "./src/http.ts"

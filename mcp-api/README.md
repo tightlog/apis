@@ -56,8 +56,20 @@ no paid model.
 
 The Worker has no route and `workers_dev` is `false`, so it has no public URL.
 Only the `MCP` service binding on `ai-api` reaches it. `ai-api` checks App
-Attest and the API secret before it calls a tool. Do not add a public route
-without an auth gate in front of `/mcp`.
+Attest and the API secret before it calls a tool.
+
+`/mcp` also has its own gate:
+
+- Each request must send the `x-mcp-secret` header with the value of the
+  `MCP_SECRET` secret. `ai-api` holds the same secret and sends the header.
+  A request without the correct value gets 401. If `MCP_SECRET` is not set,
+  every request gets 401.
+- `MCP_RATE_LIMITER` allows 300 requests a minute for all callers together.
+  This keeps a loop of calls from using all of the Open-Meteo and Environment
+  Agency quota. A request over the limit gets 429.
+
+`MCP_SECRET` must have the same value on `mcp-api` and `ai-api`. If the two
+Workers have different values, the coach chat continues without tools.
 
 The transport is stateless: each request builds a new server, so no session
 has to live across isolates.

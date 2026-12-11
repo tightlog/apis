@@ -26,7 +26,17 @@
       },
       "vars": {
         "SENTRY_ENVIRONMENT": "staging"
-      }
+      },
+      "ratelimits": [
+        {
+          "name": "MCP_RATE_LIMITER",
+          "namespace_id": "rate-limit-namespace-placeholder",
+          "simple": {
+            "limit": 300,
+            "period": 60
+          }
+        }
+      ]
     },
     "production": {
       "version_metadata": {
@@ -45,7 +55,17 @@
       },
       "vars": {
         "SENTRY_ENVIRONMENT": "production"
-      }
+      },
+      "ratelimits": [
+        {
+          "name": "MCP_RATE_LIMITER",
+          "namespace_id": "rate-limit-namespace-placeholder",
+          "simple": {
+            "limit": 300,
+            "period": 60
+          }
+        }
+      ]
     }
   }
 }

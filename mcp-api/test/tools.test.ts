@@ -1,4 +1,3 @@
-import { COACH_TOOL_NAMES } from '../src/http';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { environmentAgencyService } from '../src/services/environment-agency-service';
 import type { openMeteoService } from '../src/services/open-meteo-service';
@@ -25,7 +24,15 @@ describe('tools', () => {
     const client = await connectClient();
     const { tools } = await client.listTools();
 
-    expect(tools.map(tool => tool.name)).toEqual([...COACH_TOOL_NAMES]);
+    expect(tools.map(tool => tool.name)).toEqual([
+      'get_solunar',
+      'get_current_conditions',
+      'get_hourly_forecast',
+      'get_weather_forecast',
+      'get_tides',
+      'get_marine_conditions',
+      'get_river_level',
+    ]);
   });
 
   test('get_solunar returns windows in the angler local time', async () => {

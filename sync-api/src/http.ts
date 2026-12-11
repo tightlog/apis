@@ -6,7 +6,32 @@ import {
   mediaContentType,
 } from '@tightlog/worker-utils/http/media';
 import type { MediaExtension } from '@tightlog/worker-utils/http/media';
+import {
+  BAIT_TEXT_MAX,
+  METHOD_TEXT_MAX,
+  SPECIES_NAME_MAX,
+  SPOT_NAME_MAX,
+} from '@tightlog/common/text-limits';
 import { z } from 'zod';
+
+declare const brand: unique symbol;
+type Brand<T, B extends string> = T & { readonly [brand]: B };
+
+export type EpochMs = Brand<number, 'epoch-ms'>;
+
+export type IsoInstant = Brand<string, 'iso-instant'>;
+
+export type SyncKey = Brand<string, 'sync-key'>;
+
+export function epochMs(value: number): EpochMs {
+  // SAFETY: the brand is a type-only tag, and the caller states the value is epoch milliseconds.
+  return value as EpochMs;
+}
+
+export function isoInstant(value: string): IsoInstant {
+  // SAFETY: the brand is a type-only tag, and the caller states the value is an ISO 8601 instant.
+  return value as IsoInstant;
+}
 
 export const SYNC_KEY_PREFIX = 'logbook-key-';
 
@@ -14,11 +39,12 @@ export const SYNC_KEY_BYTES = 32;
 
 const SYNC_KEY_HEX = new RegExp(`^[0-9a-f]{${SYNC_KEY_BYTES * 2}}$`);
 
-export function syncKeyFromBytes(bytes: Uint8Array): string {
-  return `${SYNC_KEY_PREFIX}${bytesToHex(bytes)}`;
+export function syncKeyFromBytes(bytes: Uint8Array): SyncKey {
+  // SAFETY: the prefix plus hex bytes is the sync key format isSyncKey checks.
+  return `${SYNC_KEY_PREFIX}${bytesToHex(bytes)}` as SyncKey;
 }
 
-export function isSyncKey(token: string): boolean {
+export function isSyncKey(token: string): token is SyncKey {
   return (
     token.startsWith(SYNC_KEY_PREFIX) &&
     SYNC_KEY_HEX.test(token.slice(SYNC_KEY_PREFIX.length))
@@ -37,6 +63,8 @@ export const SYNC_SCHEMA_VERSION = 1;
 
 export const SYNC_SINCE_PARAM = 'since';
 
+export const SYNC_AFTER_PARAM = 'after';
+
 export const SYNC_PUSH_MAX_ROWS = 500;
 
 export const SYNC_PUSH_MAX_BYTES = 1024 * 1024;
@@ -48,6 +76,8 @@ export const SYNC_MEDIA_STATUS_MAX_NAMES = 500;
 export const SYNC_MEDIA_MAX_BYTES = 100 * 1024 * 1024;
 
 export const MAX_CATCH_MEDIA = 6;
+
+export const MAX_RIG_MEDIA = 12;
 
 export const SYNC_MEDIA_QUOTA_BYTES = 2 * 1024 * 1024 * 1024;
 
@@ -129,6 +159,8 @@ export interface IdentitySummary {
 export interface PullResponse<Row> {
   items: Row[];
   nextSince?: number | null;
+  cursor?: number;
+  hasMore?: boolean;
 }
 
 export interface PushBody<Row> {
@@ -205,26 +237,37 @@ export interface SyncErrorBody {
 }
 
 export type SyncField =
-  | { type: 'text' }
+  | { type: 'text'; max?: number }
   | { type: 'textOrNull' }
   | { type: 'number' }
   | { type: 'boolean'; fallback: boolean }
-  | { type: 'integer'; max: number }
+  | { type: 'integer'; min: number; max: number; fallback: number }
   | { type: 'oneOf'; values: readonly string[]; fallback: string };
+
+export const CATCH_QUANTITY_MIN = 1;
+export const CATCH_QUANTITY_MAX = 999;
 
 const text = { type: 'text' } as const;
 const textOrNull = { type: 'textOrNull' } as const;
 const number = { type: 'number' } as const;
 const flag = { type: 'boolean', fallback: false } as const;
+const speciesText = { type: 'text', max: SPECIES_NAME_MAX } as const;
+const spotNameText = { type: 'text', max: SPOT_NAME_MAX } as const;
+const baitText = { type: 'text', max: BAIT_TEXT_MAX } as const;
+const methodText = { type: 'text', max: METHOD_TEXT_MAX } as const;
 
 export const SYNC_ROW_FIELDS = {
   spots: {
-    name: text,
+    name: spotNameText,
     waterType: text,
     waterBody: textOrNull,
     latitude: number,
     longitude: number,
     notes: text,
+    gaugeId: textOrNull,
+    gaugeName: textOrNull,
+    alertAboveM: number,
+    alertBelowM: number,
     createdAt: text,
   },
   sessions: {
@@ -234,16 +277,36 @@ export const SYNC_ROW_FIELDS = {
     notes: text,
     rodCount: number,
     setup: text,
+    spotId: textOrNull,
+    pegId: textOrNull,
+    peg: text,
+    swim: text,
+    weather: text,
+    airTempC: number,
+    windKph: number,
+    pressureHpa: number,
+    competitionId: textOrNull,
+    section: text,
+    matchTotalKg: number,
+    matchRank: number,
+    matchSectionRank: number,
+    matchFieldSize: number,
+    matchDnw: flag,
+    matchPoints: number,
+    riverLevelM: number,
+    riverTrend: textOrNull,
+    timeZone: textOrNull,
     createdAt: text,
   },
   catches: {
-    species: text,
+    species: speciesText,
     weightKg: number,
     lengthCm: number,
     caughtAt: text,
+    timeUnknown: flag,
     spotId: textOrNull,
     sessionId: textOrNull,
-    method: text,
+    method: methodText,
     weather: text,
     airTempC: number,
     windKph: number,
@@ -253,13 +316,22 @@ export const SYNC_ROW_FIELDS = {
     released: flag,
     landed: { type: 'boolean', fallback: true },
     pinned: flag,
-    bait: text,
-    hookBait: text,
+    bait: baitText,
+    hookBait: baitText,
+    pegId: textOrNull,
     peg: text,
     swim: text,
     depthM: number,
     distanceM: number,
     rigId: textOrNull,
+    quantity: {
+      type: 'integer',
+      min: CATCH_QUANTITY_MIN,
+      max: CATCH_QUANTITY_MAX,
+      fallback: CATCH_QUANTITY_MIN,
+    },
+    riverLevelM: number,
+    riverTrend: textOrNull,
     notes: text,
     createdAt: text,
   },
@@ -267,14 +339,89 @@ export const SYNC_ROW_FIELDS = {
     catchId: text,
     basename: text,
     kind: { type: 'oneOf', values: ['photo', 'video'], fallback: 'photo' },
-    position: { type: 'integer', max: MAX_CATCH_MEDIA - 1 },
+    position: {
+      type: 'integer',
+      min: 0,
+      max: MAX_CATCH_MEDIA - 1,
+      fallback: 0,
+    },
+    createdAt: text,
+  },
+  session_events: {
+    sessionId: text,
+    kind: text,
+    at: text,
+    line: text,
+    note: text,
+    converted: flag,
+    createdAt: text,
+  },
+  pegs: {
+    spotId: text,
+    name: text,
+    section: text,
+    notes: text,
+    depthM: number,
+    distanceM: number,
+    createdAt: text,
+  },
+  rigs: {
+    name: text,
+    rod: text,
+    reel: text,
+    line: text,
+    hook: text,
+    bait: baitText,
+    notes: text,
+    hookSize: textOrNull,
+    hooklengthCm: number,
+    lineLb: number,
+    hooklengthLb: number,
+    feederG: number,
+    floatG: number,
+    poleM: number,
+    createdAt: text,
+  },
+  rig_media: {
+    rigId: text,
+    basename: text,
+    position: {
+      type: 'integer',
+      min: 0,
+      max: MAX_RIG_MEDIA - 1,
+      fallback: 0,
+    },
+    createdAt: text,
+  },
+  session_plans: {
+    planDate: text,
+    spotId: textOrNull,
+    pegId: textOrNull,
+    windowStart: textOrNull,
+    windowEnd: textOrNull,
+    method: text,
+    bait: text,
+    rigId: textOrNull,
+    tryKey: text,
+    tryParams: text,
+    rateLow: number,
+    rateHigh: number,
+    basisJson: text,
+    sessionId: textOrNull,
+    verdictJson: textOrNull,
+    scoredAt: textOrNull,
     createdAt: text,
   },
 } as const satisfies Record<string, Record<string, SyncField>>;
 
 export type SyncTableName = keyof typeof SYNC_ROW_FIELDS;
 
-const TABLE_NAMES: ReadonlySet<string> = new Set(Object.keys(SYNC_ROW_FIELDS));
+// SAFETY: SyncTableName is defined as the keys of SYNC_ROW_FIELDS.
+export const SYNC_TABLE_NAMES = Object.keys(
+  SYNC_ROW_FIELDS,
+) as readonly SyncTableName[];
+
+const TABLE_NAMES: ReadonlySet<string> = new Set(SYNC_TABLE_NAMES);
 
 export function isSyncTableName(value: string): value is SyncTableName {
   return TABLE_NAMES.has(value);
@@ -305,8 +452,8 @@ type SyncRowFields<T extends SyncTableName> = {
 
 interface SyncRowMeta {
   id: string;
-  updatedAt: number;
-  deletedAt: string | null;
+  updatedAt: EpochMs;
+  deletedAt: IsoInstant | null;
 }
 
 export type SyncTableRow<T extends SyncTableName> = SyncRowMeta &
@@ -339,10 +486,45 @@ export function parseContentAddressedBasename(
   return { sha256, contentType: mediaContentType(basename) };
 }
 
+export const DIGEST_MODULUS = 1_000_000_007;
+
+export interface TableDigest {
+  count: number;
+  hash: number;
+}
+
+export interface DigestResponse {
+  tables: Record<SyncTableName, TableDigest>;
+}
+
+export function digestOf(stampsMs: Iterable<number>): TableDigest {
+  let count = 0;
+  let hash = 0;
+  for (const stampMs of stampsMs) {
+    count += 1;
+    hash += stampMs % DIGEST_MODULUS;
+  }
+
+  return { count, hash };
+}
+
+const tableDigestSchema = z.object({ count: z.number(), hash: z.number() });
+
+export const digestResponseSchema = z.object({
+  tables: z.object(
+    // SAFETY: the entries are built from SYNC_TABLE_NAMES.
+    Object.fromEntries(
+      SYNC_TABLE_NAMES.map(table => [table, tableDigestSchema]),
+    ) as Record<SyncTableName, typeof tableDigestSchema>,
+  ),
+}) satisfies z.ZodType<DigestResponse>;
+
 export function pullResponseSchema<Row extends z.ZodType>(row: Row) {
   return z.object({
     items: z.array(row),
     nextSince: z.number().nullable().exactOptional(),
+    cursor: z.number().exactOptional(),
+    hasMore: z.boolean().exactOptional(),
   });
 }
 

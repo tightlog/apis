@@ -25,6 +25,7 @@ export interface BiteWindow {
 interface LocalDay {
   day: string;
   utcOffsetMinutes: number;
+  timeZone?: string;
 }
 
 export interface SolunarForecast {
@@ -55,12 +56,77 @@ export function localDay(at: Date, utcOffsetMinutes: number): LocalDay {
   };
 }
 
-export function runtimeLocalDay(at: Date): LocalDay {
-  const midnight = new Date(at.getFullYear(), at.getMonth(), at.getDate());
-  return localDay(midnight, -midnight.getTimezoneOffset());
+const zoneFormats = new Map<string, Intl.DateTimeFormat>();
+
+function zoneFormat(timeZone: string): Intl.DateTimeFormat {
+  let format = zoneFormats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-US-u-ca-gregory-nu-latn', {
+      timeZone,
+      hour12: false,
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric',
+    });
+    zoneFormats.set(timeZone, format);
+  }
+
+  return format;
 }
 
-function localMidnightMs({ day, utcOffsetMinutes }: LocalDay): number {
+function zoneOffsetMs(ms: number, timeZone: string): number {
+  const whole = Math.floor(ms / 1000) * 1000;
+  const fields = new Map<string, number>();
+  for (const part of zoneFormat(timeZone).formatToParts(whole)) {
+    fields.set(part.type, Number(part.value));
+  }
+
+  return (
+    Date.UTC(
+      fields.get('year') ?? 1970,
+      (fields.get('month') ?? 1) - 1,
+      fields.get('day') ?? 1,
+      (fields.get('hour') ?? 0) % 24,
+      fields.get('minute') ?? 0,
+      fields.get('second') ?? 0,
+    ) - whole
+  );
+}
+
+function zonedMs(wallMs: number, timeZone: string): number {
+  const before = zoneOffsetMs(wallMs - DAY_MS, timeZone);
+  const after = zoneOffsetMs(wallMs + DAY_MS, timeZone);
+  const fits = [wallMs - before, wallMs - after].filter(
+    ms => zoneOffsetMs(ms, timeZone) === wallMs - ms,
+  );
+  return fits.length > 0 ? Math.min(...fits) : wallMs - before;
+}
+
+function runtimeZone(): string {
+  return new Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+export function zonedLocalDay(day: string, timeZone: string): LocalDay {
+  const midnight = zonedMs(dayStartUtc(day), timeZone);
+  return {
+    day,
+    utcOffsetMinutes: Math.round(zoneOffsetMs(midnight, timeZone) / MINUTE_MS),
+    timeZone,
+  };
+}
+
+export function runtimeLocalDay(
+  at: Date,
+  timeZone: string = runtimeZone(),
+): LocalDay {
+  const day = localClock(at, zoneOffsetMs(at.getTime(), timeZone) / MINUTE_MS);
+  return zonedLocalDay(day.slice(0, 10), timeZone);
+}
+
+function dayStartUtc(day: string): number {
   const midnightUtc = /^\d{4}-\d{2}-\d{2}$/.test(day)
     ? Date.parse(`${day}T00:00:00Z`)
     : Number.NaN;
@@ -68,7 +134,14 @@ function localMidnightMs({ day, utcOffsetMinutes }: LocalDay): number {
     throw new RangeError(`Expected a YYYY-MM-DD day, got "${day}"`);
   }
 
-  return midnightUtc - utcOffsetMinutes * MINUTE_MS;
+  return midnightUtc;
+}
+
+function localWallMs(local: LocalDay, hours: number): number {
+  const wallMs = dayStartUtc(local.day) + hours * HOUR_MS;
+  return local.timeZone == null
+    ? wallMs - local.utcOffsetMinutes * MINUTE_MS
+    : zonedMs(wallMs, local.timeZone);
 }
 
 export function nextLunarPhases(at: Date) {
@@ -145,11 +218,10 @@ function byStart(a: BiteWindow, b: BiteWindow): number {
 }
 
 export function solunarForecast(day: LocalDay): SolunarForecast {
-  const midnight = localMidnightMs(day);
-  const age = moonAge(new Date(midnight + 12 * HOUR_MS));
+  const age = moonAge(new Date(localWallMs(day, 12)));
   const transitHours = (12 + age * (24 / SYNODIC_MONTH)) % 24;
   const window = (offsetHours: number, halfHours: number): BiteWindow => {
-    const center = midnight + ((transitHours + offsetHours) % 24) * HOUR_MS;
+    const center = localWallMs(day, (transitHours + offsetHours) % 24);
     const half = halfHours * HOUR_MS;
     return { start: new Date(center - half), end: new Date(center + half) };
   };
@@ -165,11 +237,18 @@ export function solunarForecast(day: LocalDay): SolunarForecast {
   };
 }
 
+function shiftDay(day: string, days: number): string {
+  return new Date(dayStartUtc(day) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
 export function solunarOutlook(from: LocalDay, days: number): SolunarDay[] {
-  const start = localMidnightMs(from);
   return Array.from({ length: days }, (_, offset) => {
-    const noon = new Date(start + offset * DAY_MS + 12 * HOUR_MS);
-    const local = localDay(noon, from.utcOffsetMinutes);
-    return { ...solunarForecast(local), day: local.day, noon };
+    const day = shiftDay(from.day, offset);
+    const local =
+      from.timeZone == null
+        ? { day, utcOffsetMinutes: from.utcOffsetMinutes }
+        : zonedLocalDay(day, from.timeZone);
+    const noon = new Date(localWallMs(local, 12));
+    return { ...solunarForecast(local), day, noon };
   });
 }

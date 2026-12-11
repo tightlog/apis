@@ -1,6 +1,12 @@
 import type { Value } from '@libsql/client/web';
 import { z } from 'zod';
-import { SYNC_TEXT_MAX, SYNC_ROW_FIELDS } from './http';
+import {
+  SYNC_TEXT_MAX,
+  SYNC_ROW_FIELDS,
+  SYNC_TABLE_NAMES,
+  epochMs,
+  isoInstant,
+} from './http';
 import type { SyncField, SyncTableName, SyncTableRow } from './http';
 import type { SqlRow } from '@tightlog/worker-utils/services/libsql';
 import type { SyncRow } from './types';
@@ -32,15 +38,16 @@ export interface SanitizedRow {
   sent: boolean[];
 }
 
-function clip(value: string): string {
-  return value.slice(0, SYNC_TEXT_MAX);
+function clip(value: string, max = SYNC_TEXT_MAX): string {
+  return value.slice(0, max);
 }
 
 function codec(field: SyncField): Omit<Field, 'column'> {
   switch (field.type) {
     case 'text': {
+      const { max } = field;
       return {
-        toDb: value => (typeof value === 'string' ? clip(value) : ''),
+        toDb: value => (typeof value === 'string' ? clip(value, max) : ''),
         fromDb: value => (typeof value === 'string' ? value : ''),
       };
     }
@@ -68,9 +75,9 @@ function codec(field: SyncField): Omit<Field, 'column'> {
       return {
         toDb: value =>
           typeof value === 'number' && Number.isFinite(value)
-            ? Math.min(Math.max(Math.trunc(value), 0), field.max)
-            : 0,
-        fromDb: value => (typeof value === 'number' ? value : 0),
+            ? Math.min(Math.max(Math.trunc(value), field.min), field.max)
+            : field.fallback,
+        fromDb: value => (typeof value === 'number' ? value : field.fallback),
       };
     }
     case 'oneOf': {
@@ -96,6 +103,11 @@ const RENAMED_COLUMNS = {
   sessions: {},
   catches: { rigId: 'rig_uuid' },
   catch_media: {},
+  session_events: {},
+  pegs: {},
+  rigs: {},
+  rig_media: {},
+  session_plans: {},
 } satisfies {
   [T in SyncTableName]: Partial<
     Record<keyof (typeof SYNC_ROW_FIELDS)[T], string>
@@ -117,12 +129,10 @@ function buildFields(
   ]);
 }
 
-const TABLE_FIELDS = {
-  catches: buildFields('catches'),
-  spots: buildFields('spots'),
-  sessions: buildFields('sessions'),
-  catch_media: buildFields('catch_media'),
-} satisfies Record<SyncTableName, readonly (readonly [string, Field])[]>;
+// SAFETY: the entries are built from SYNC_TABLE_NAMES.
+const TABLE_FIELDS = Object.fromEntries(
+  SYNC_TABLE_NAMES.map(table => [table, buildFields(table)]),
+) as Record<SyncTableName, readonly (readonly [string, Field])[]>;
 
 function fields(table: SyncTableName): readonly (readonly [string, Field])[] {
   return TABLE_FIELDS[table];
@@ -132,9 +142,25 @@ export function dataColumns(table: SyncTableName): string[] {
   return fields(table).map(([, field]) => field.column);
 }
 
-const MEDIA_BASENAME_INDEX = fields('catch_media').findIndex(
-  ([name]) => name === 'basename',
-);
+export const mediaTables = [
+  'catch_media',
+  'rig_media',
+] as const satisfies readonly SyncTableName[];
+
+export type MediaTableName = (typeof mediaTables)[number];
+
+export function isMediaTable(table: SyncTableName): table is MediaTableName {
+  return mediaTables.some(name => name === table);
+}
+
+function basenameIndex(table: MediaTableName): number {
+  return fields(table).findIndex(([name]) => name === 'basename');
+}
+
+// SAFETY: the entries are built from mediaTables.
+const MEDIA_BASENAME_INDEX = Object.fromEntries(
+  mediaTables.map(table => [table, basenameIndex(table)]),
+) as Record<MediaTableName, number>;
 
 export function sanitizeRow(
   table: SyncTableName,
@@ -181,8 +207,8 @@ export function syncRowFromDb(table: SyncTableName, dbRow: SqlRow): SyncRow {
   const deletedAt = dbRow['deleted_at'];
   const syncRow: SyncRow = {
     id: typeof idValue === 'string' ? idValue : '',
-    updatedAt: typeof updatedAtMs === 'number' ? updatedAtMs : 0,
-    deletedAt: typeof deletedAt === 'string' ? deletedAt : null,
+    updatedAt: epochMs(typeof updatedAtMs === 'number' ? updatedAtMs : 0),
+    deletedAt: typeof deletedAt === 'string' ? isoInstant(deletedAt) : null,
   };
 
   for (const [name, field] of fields(table)) {
@@ -193,7 +219,10 @@ export function syncRowFromDb(table: SyncTableName, dbRow: SqlRow): SyncRow {
   return syncRow;
 }
 
-export function mediaBasenameOf(row: SanitizedRow): string | null {
-  const value = row.values[MEDIA_BASENAME_INDEX];
+export function mediaBasenameOf(
+  table: MediaTableName,
+  row: SanitizedRow,
+): string | null {
+  const value = row.values[MEDIA_BASENAME_INDEX[table]];
   return typeof value === 'string' && value ? value : null;
 }

@@ -1,5 +1,15 @@
-import { isRecoveryNoticeKind } from './http';
-import type { IdentitySummary, RecoveryNotice, SyncTableName } from './http';
+import {
+  DIGEST_MODULUS,
+  isRecoveryNoticeKind,
+  SYNC_ROW_FIELDS,
+  SYNC_TABLE_NAMES,
+} from './http';
+import type {
+  IdentitySummary,
+  RecoveryNotice,
+  SyncTableName,
+  TableDigest,
+} from './http';
 import type {
   Db,
   SqlRow,
@@ -7,8 +17,21 @@ import type {
 } from '@tightlog/worker-utils/services/libsql';
 import { syncError } from './errors';
 import type { SanitizedRow } from './tables';
-import { dataColumns } from './tables';
+import { dataColumns, mediaTables } from './tables';
 import type { SyncUser } from './types';
+
+const USER_HAS_DATA_SQL = [...Object.keys(SYNC_ROW_FIELDS), 'media_objects']
+  .map(table => `EXISTS (SELECT 1 FROM ${table} WHERE user_id = ?1)`)
+  .join(' + ');
+
+const MEDIA_UNREFERENCED_SQL = mediaTables
+  .map(
+    table => `AND NOT EXISTS (
+    SELECT 1 FROM ${table} m
+    WHERE m.user_id = mo.user_id AND m.basename = mo.basename
+  )`,
+  )
+  .join('\n');
 
 interface UserRow {
   id: string;
@@ -43,8 +66,6 @@ const USER_ID_BY_KEY_HASH = '(SELECT id FROM users WHERE key_hash = ?)';
 const NOTICE_FOR_KEY_HASH = `(key_hash = ? OR (key_hash IS NULL AND user_id = ${USER_ID_BY_KEY_HASH}))`;
 
 const MAX_ACK_IDS = 200;
-
-const READBACK_CHUNK = 99;
 
 const UPSERT_CHUNK = 50;
 
@@ -263,13 +284,7 @@ export class SyncRepo {
 
   async userHasData(userId: string): Promise<boolean> {
     const row = await this.db
-      .prepare(
-        `SELECT EXISTS (SELECT 1 FROM catches WHERE user_id = ?1)
-              + EXISTS (SELECT 1 FROM spots WHERE user_id = ?1)
-              + EXISTS (SELECT 1 FROM sessions WHERE user_id = ?1)
-              + EXISTS (SELECT 1 FROM catch_media WHERE user_id = ?1)
-              + EXISTS (SELECT 1 FROM media_objects WHERE user_id = ?1) AS n`,
-      )
+      .prepare(`SELECT ${USER_HAS_DATA_SQL} AS n`)
       .bind(userId)
       .first<{ n: number }>();
     return (row?.n ?? 0) > 0;
@@ -390,6 +405,31 @@ export class SyncRepo {
     }
 
     return { rows, nextSince: boundaryMs };
+  }
+
+  async listAfter(
+    table: SyncTableName,
+    keyHash: string,
+    afterSeq: number,
+  ): Promise<{ rows: SqlRow[]; cursor: number; hasMore: boolean }> {
+    const page = await this.db
+      .prepare(
+        `SELECT ${syncSelectColumns(table)}, server_seq FROM ${table}
+         WHERE user_id = ${USER_ID_BY_KEY_HASH} AND server_seq > ?
+         ORDER BY server_seq ASC
+         LIMIT ?`,
+      )
+      .bind(keyHash, afterSeq, PULL_PAGE_SIZE)
+      .all();
+
+    const rows = page.results;
+    // SAFETY: server_seq is an INTEGER NOT NULL column, and the SELECT above reads it.
+    const last = rows.at(-1)?.['server_seq'] as number | undefined;
+    return {
+      rows,
+      cursor: last ?? afterSeq,
+      hasMore: rows.length === PULL_PAGE_SIZE,
+    };
   }
 
   async upsertMediaObject(
@@ -527,10 +567,7 @@ export class SyncRepo {
         `DELETE FROM media_objects WHERE rowid IN (
            SELECT mo.rowid FROM media_objects mo
            WHERE mo.created_at < ?
-             AND NOT EXISTS (
-               SELECT 1 FROM catch_media cm
-               WHERE cm.user_id = mo.user_id AND cm.basename = mo.basename
-             )
+             ${MEDIA_UNREFERENCED_SQL}
            LIMIT ?
          )
          RETURNING user_id, basename, bytes, content_type, created_at, committed`,
@@ -569,12 +606,16 @@ export class SyncRepo {
       return [];
     }
 
-    const placeholders = candidates.map(() => '?').join(', ');
+    const placeholders = candidates.map((_, i) => `?${i + 2}`).join(', ');
     const result = await this.db
       .prepare(
-        `SELECT DISTINCT basename FROM catch_media
-         WHERE user_id = ? AND deleted_at IS NULL
+        mediaTables
+          .map(
+            table => `SELECT basename FROM ${table}
+         WHERE user_id = ?1 AND deleted_at IS NULL
            AND basename IN (${placeholders})`,
+          )
+          .join(' UNION '),
       )
       .bind(userId, ...candidates)
       .all<{ basename: string }>();
@@ -598,6 +639,34 @@ export class SyncRepo {
       .run();
   }
 
+  async tableDigests(
+    keyHash: string,
+  ): Promise<Record<SyncTableName, TableDigest>> {
+    const statements = SYNC_TABLE_NAMES.map(table =>
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS count,
+                  COALESCE(SUM(updated_at_ms % ${DIGEST_MODULUS}), 0) AS hash
+           FROM ${table}
+           WHERE user_id = ${USER_ID_BY_KEY_HASH} AND deleted_at IS NULL`,
+        )
+        .bind(keyHash),
+    );
+
+    const batches = await this.db.batch(statements);
+    // SAFETY: the loop below sets every table before digests is returned.
+    const digests = {} as Record<SyncTableName, TableDigest>;
+    for (const [index, table] of SYNC_TABLE_NAMES.entries()) {
+      const row = batches[index]?.results[0];
+      digests[table] = {
+        count: Number(row?.['count'] ?? 0),
+        hash: Number(row?.['hash'] ?? 0),
+      };
+    }
+
+    return digests;
+  }
+
   async upsertRows(
     table: SyncTableName,
     keyHash: string,
@@ -614,7 +683,8 @@ export class SyncRepo {
       { length: columnCount + 4 },
       (_, i) => `?${i + 1}`,
     ).join(', ');
-    const sentFrom = columnCount + 5;
+    const seqOffset = columnCount + 5;
+    const sentFrom = columnCount + 6;
 
     const updates = columns
       .map(
@@ -624,47 +694,53 @@ export class SyncRepo {
       .join(', ');
 
     const sql = `
-      INSERT INTO ${table} (user_id, id, ${columns.join(', ')}, updated_at_ms, deleted_at)
-      VALUES (${placeholders})
+      INSERT INTO ${table} (user_id, id, ${columns.join(', ')}, updated_at_ms, deleted_at, server_seq)
+      VALUES (${placeholders},
+        COALESCE((SELECT seq FROM sync_seq WHERE table_name = '${table}'), 0) + ?${seqOffset})
       ON CONFLICT (user_id, id) DO UPDATE SET
         ${updates},
         updated_at_ms = excluded.updated_at_ms,
-        deleted_at = excluded.deleted_at
+        deleted_at = excluded.deleted_at,
+        server_seq = excluded.server_seq
       WHERE excluded.updated_at_ms > ${table}.updated_at_ms`;
 
     const statement = this.db.prepare(sql);
+    const advanceSeq = this.db.prepare(
+      `INSERT INTO sync_seq (table_name, seq) VALUES ('${table}', ?)
+       ON CONFLICT (table_name) DO UPDATE SET seq = seq + excluded.seq`,
+    );
     const readColumns = syncSelectColumns(table);
     const merged: SqlRow[] = [];
 
     for (let offset = 0; offset < rows.length; offset += UPSERT_CHUNK) {
       const chunk = rows.slice(offset, offset + UPSERT_CHUNK);
-      const statements = chunk.map(row =>
+      const statements = chunk.map((row, index) =>
         statement.bind(
           userId,
           row.id,
           ...row.values,
           row.updatedAtMs,
           row.deletedAt,
+          index + 1,
           ...row.sent.map(sent => (sent ? 1 : 0)),
         ),
       );
+      statements.push(advanceSeq.bind(chunk.length));
 
-      const readbackFrom = statements.length;
-      for (let i = 0; i < chunk.length; i += READBACK_CHUNK) {
-        const ids = chunk.slice(i, i + READBACK_CHUNK).map(row => row.id);
-        statements.push(
-          this.db
-            .prepare(
-              `SELECT ${readColumns} FROM ${table}
-               WHERE user_id = ? AND id IN (${ids.map(() => '?').join(', ')})`,
-            )
-            .bind(userId, ...ids),
-        );
-      }
+      const ids = chunk.map(row => row.id);
+      statements.push(
+        this.db
+          .prepare(
+            `SELECT ${readColumns} FROM ${table}
+             WHERE user_id = ? AND id IN (${ids.map(() => '?').join(', ')})`,
+          )
+          .bind(userId, ...ids),
+      );
 
       const batches = await this.db.batch(statements);
-      for (const batch of batches.slice(readbackFrom)) {
-        merged.push(...batch.results);
+      const readback = batches.at(-1);
+      if (readback) {
+        merged.push(...readback.results);
       }
     }
 

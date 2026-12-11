@@ -1,11 +1,13 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { toolResultValue } from '../../src/http';
+import { MCP_SECRET_HEADER, toolResultValue } from '../../src/http';
 import type { ToolTextResult } from '../../src/http';
-import type { WorkerBaseEnv } from '@tightlog/worker-utils/worker/fetch';
 import { handler } from '../../src/handler';
+import type { McpEnv } from '../../src/types';
 
-const env: WorkerBaseEnv = { SENTRY_ENVIRONMENT: 'test' };
+export const TEST_MCP_SECRET = 'test-mcp-secret';
+
+const env: McpEnv = { SENTRY_ENVIRONMENT: 'test', MCP_SECRET: TEST_MCP_SECRET };
 
 const ctx = {} as ExecutionContext;
 
@@ -13,7 +15,11 @@ export async function connectClient(): Promise<Client> {
   const client = new Client({ name: 'test', version: '0.0.0' });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(`https://mcp.test/mcp`), {
-      fetch: (url, init) => handler.fetch(new Request(url, init), env, ctx),
+      fetch: (url, init) => {
+        const request = new Request(url, init);
+        request.headers.set(MCP_SECRET_HEADER, TEST_MCP_SECRET);
+        return handler.fetch(request, env, ctx);
+      },
     }),
   );
   return client;

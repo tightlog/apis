@@ -1,12 +1,21 @@
 import { json } from '@tightlog/worker-utils/request/json';
 import { createLibsqlDb } from '@tightlog/worker-utils/services/libsql';
 import { syncError } from '../../errors';
-import { SYNC_SINCE_PARAM, isSyncTableName } from '../../http';
+import {
+  SYNC_AFTER_PARAM,
+  SYNC_SINCE_PARAM,
+  isSyncTableName,
+} from '../../http';
 import type { PullResponse, SyncTableRow } from '../../http';
 import { SyncRepo } from '../../repo';
 import { syncRowFromDb } from '../../tables';
 import type { Env } from '../../types';
 import type { SyncCaller } from '../../utils/authenticate';
+
+function cursorParam(url: URL, name: string): number {
+  const value = Number(url.searchParams.get(name) ?? 0);
+  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+}
 
 export async function handlePull(
   env: Env,
@@ -18,13 +27,25 @@ export async function handlePull(
     throw syncError('unknown_table');
   }
 
-  const since = Number(url.searchParams.get(SYNC_SINCE_PARAM) ?? 0);
-  const sinceMs = Number.isFinite(since) && since > 0 ? Math.trunc(since) : 0;
+  const repo = new SyncRepo(createLibsqlDb(env));
 
-  const { rows, nextSince } = await new SyncRepo(createLibsqlDb(env)).listSince(
+  if (url.searchParams.has(SYNC_AFTER_PARAM)) {
+    const { rows, cursor, hasMore } = await repo.listAfter(
+      table,
+      keyHash,
+      cursorParam(url, SYNC_AFTER_PARAM),
+    );
+    return json<PullResponse<SyncTableRow<typeof table>>>({
+      items: rows.map(row => syncRowFromDb(table, row)),
+      cursor,
+      hasMore,
+    });
+  }
+
+  const { rows, nextSince } = await repo.listSince(
     table,
     keyHash,
-    sinceMs,
+    cursorParam(url, SYNC_SINCE_PARAM),
   );
   return json<PullResponse<SyncTableRow<typeof table>>>({
     items: rows.map(row => syncRowFromDb(table, row)),

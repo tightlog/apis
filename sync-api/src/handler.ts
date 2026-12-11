@@ -12,6 +12,7 @@ import { handleIdentityProbe } from './handlers/identity/handleIdentityProbe';
 import { handleMediaGet } from './handlers/media/handleMediaGet';
 import { handleMediaPut } from './handlers/media/handleMediaPut';
 import { handleMediaStatus } from './handlers/media/handleMediaStatus';
+import { handleDigest } from './handlers/digest/handleDigest';
 import { handlePull } from './handlers/pull/handlePull';
 import { handlePush } from './handlers/push/handlePush';
 import { handleRecoveryNoticesAck } from './handlers/recovery/handleRecoveryNoticesAck';
@@ -88,6 +89,10 @@ export const routes: RouteTable<Env> = [
     withGate(media, ({ request, env, params }, caller) =>
       handleMediaGet(request, env, caller, params.basename),
     ),
+  ),
+  endpoint(
+    'GET /v1/sync/digest',
+    withGate(currentSchema, ({ env }, caller) => handleDigest(env, caller)),
   ),
   endpoint(
     'GET /v1/sync/:table',

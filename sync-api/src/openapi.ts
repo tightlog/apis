@@ -11,7 +11,7 @@ import type {
   OpenApiDocument,
 } from '@tightlog/worker-utils/request/openapi/openapi';
 import { z } from 'zod';
-import { SYNC_SINCE_PARAM } from './http';
+import { SYNC_AFTER_PARAM, SYNC_SINCE_PARAM } from './http';
 import { syncRowSchema } from './tables';
 import { adoptPurchaseSchema } from './validation/adopt';
 import { mediaStatusSchema } from './validation/media';
@@ -90,10 +90,19 @@ const ROUTES: ApiRoute[] = [
   },
   {
     method: 'GET',
+    path: '/v1/sync/digest',
+    summary: 'Per-table count and stamp digest of the live rows',
+    auth: KEY,
+  },
+  {
+    method: 'GET',
     path: '/v1/sync/:table',
     summary: 'Pull changed rows of a table',
     auth: KEY,
-    query: z.object({ [SYNC_SINCE_PARAM]: z.string().optional() }),
+    query: z.object({
+      [SYNC_AFTER_PARAM]: z.string().optional(),
+      [SYNC_SINCE_PARAM]: z.string().optional(),
+    }),
   },
   {
     method: 'POST',

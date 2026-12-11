@@ -12,7 +12,7 @@
     "migrate": "bun run scripts/migrate.ts",
     "types": "wrangler types --env production --include-runtime=false",
     "ts:check": "bun run types && tsc --noEmit",
-    "lint": "oxlint",
+    "lint": "oxlint --deny-warnings",
     "lint:fix": "oxlint --fix",
     "test": "vitest run"
   },
@@ -20,13 +20,17 @@
     "@clerk/backend": "3.15.0",
     "@libsql/client": "0.15.15",
     "@sentry/cloudflare": "10.67.0",
+    "@tightlog/common": "file:./vendor/common",
     "@tightlog/worker-utils": "file:./vendor/worker-utils",
     "zod": "4.6.7",
     "@tightlog/app-attest": "file:./vendor/app-attest"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20260801.1",
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "25.9.2",
+    "fast-check": "4.11.0",
     "typescript": "7.0.2",
     "vitest": "4.1.10",
     "wrangler": "4.165.0",

@@ -2,19 +2,20 @@ import { bestEffort } from '@tightlog/worker-utils/worker/best-effort';
 import { mediaKey } from '../../media';
 import type { SyncRepo } from '../../repo';
 import { mediaBasenameOf } from '../../tables';
-import type { SanitizedRow } from '../../tables';
+import type { MediaTableName, SanitizedRow } from '../../tables';
 
 export async function collectOrphanedMedia(
   repo: SyncRepo,
   bucket: R2Bucket,
   keyHash: string,
+  table: MediaTableName,
   rows: SanitizedRow[],
 ): Promise<void> {
   const softDeleted = [
     ...new Set(
       rows
         .filter(row => row.deletedAt !== null)
-        .map(mediaBasenameOf)
+        .map(row => mediaBasenameOf(table, row))
         .filter((value): value is string => value !== null),
     ),
   ];

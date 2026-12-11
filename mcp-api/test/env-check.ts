@@ -1,4 +1,4 @@
 import type { EnvCheck } from '@tightlog/worker-utils/types/env-check';
-import type { WorkerBaseEnv } from '@tightlog/worker-utils/worker/fetch';
+import type { McpEnv } from '../src/types';
 
-export const envCheck: EnvCheck<Cloudflare.Env, WorkerBaseEnv> = true;
+export const envCheck: EnvCheck<Cloudflare.Env, McpEnv> = true;

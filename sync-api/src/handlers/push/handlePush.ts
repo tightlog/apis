@@ -9,7 +9,7 @@ import {
 } from '../../http';
 import type { PushBody, SyncTableRow } from '../../http';
 import { SyncRepo } from '../../repo';
-import { sanitizeRow, syncRowFromDb } from '../../tables';
+import { isMediaTable, sanitizeRow, syncRowFromDb } from '../../tables';
 import type { Env } from '../../types';
 import type { SyncCaller } from '../../utils/authenticate';
 import { pushSchema } from '../../validation/push';
@@ -53,8 +53,8 @@ export async function handlePush(
   const repo = new SyncRepo(createLibsqlDb(env));
   const merged = await repo.upsertRows(table, keyHash, rows);
 
-  if (table === 'catch_media' && env.MEDIA) {
-    ctx.waitUntil(collectOrphanedMedia(repo, env.MEDIA, keyHash, rows));
+  if (isMediaTable(table) && env.MEDIA) {
+    ctx.waitUntil(collectOrphanedMedia(repo, env.MEDIA, keyHash, table, rows));
   }
 
   return json<PushBody<SyncTableRow<typeof table>>>({

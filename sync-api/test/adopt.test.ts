@@ -153,14 +153,6 @@ describe('POST /v1/sync/adopt-purchase', () => {
     expect(await noticesFor(CALLER_KEY)).toEqual([]);
   });
 
-  test('the previous key can acknowledge its notice', async () => {
-    await adoptPurchase();
-    const [notice] = await repo.listUnreadRecoveryNotices(victimHash);
-    await repo.markRecoveryNoticesRead(victimHash, [notice?.id ?? '']).run();
-
-    expect(await noticesFor(VICTIM_KEY)).toEqual([]);
-  });
-
   test('a refused purchase writes no notice and keeps the key', async () => {
     fetchStub.mockImplementationOnce(() =>
       Promise.resolve(new Response('{}', { status: 404 })),

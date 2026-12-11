@@ -1,4 +1,5 @@
 import type { AttestHandshakeEnv } from '@tightlog/worker-utils/attest/gate';
+import type { EpochMs, IsoInstant } from './http';
 import type { ClerkEnv } from '@tightlog/worker-utils/services/clerk';
 import type { LibsqlEnv } from '@tightlog/worker-utils/services/libsql';
 import type { RevenueCatEnv } from '@tightlog/worker-utils/services/revenuecat';
@@ -38,6 +39,6 @@ export interface SyncRow extends Record<
   string | number | boolean | null
 > {
   id: string;
-  updatedAt: number;
-  deletedAt: string | null;
+  updatedAt: EpochMs;
+  deletedAt: IsoInstant | null;
 }

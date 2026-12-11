@@ -1,6 +1,6 @@
 export const PLAN_LIMITS = {
   freeCatches: 50,
-  freeSpots: 3,
+  freeSpots: 6,
   freeOutlookDays: 3,
   proOutlookDays: 14,
   freeGenerationsPerDay: 2,

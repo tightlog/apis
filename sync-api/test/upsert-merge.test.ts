@@ -244,6 +244,41 @@ describe('a session push from an older app', () => {
   });
 });
 
+describe('an ended session', () => {
+  const endedAt = '2026-08-19T10:00:00.000Z';
+
+  test('a newer open copy keeps the stored end and hands the ended copy back', async () => {
+    await repo.upsertRows('sessions', KEY, [
+      sessionRow('s1', 1000, { endedAt }),
+    ]);
+
+    const merged = await repo.upsertRows('sessions', KEY, [
+      sessionRow('s1', 2000, { endedAt: null, notes: 'two rods out' }),
+    ]);
+    const stored = syncRowFromDb('sessions', merged[0] ?? {});
+
+    expect({
+      endedAt: stored.endedAt,
+      notes: stored.notes,
+      updatedAt: stored.updatedAt,
+    }).toEqual({ endedAt, notes: 'two rods out', updatedAt: epochMs(2000) });
+  });
+
+  test('a newer end time replaces the stored one', async () => {
+    await repo.upsertRows('sessions', KEY, [
+      sessionRow('s1', 1000, { endedAt }),
+    ]);
+
+    const merged = await repo.upsertRows('sessions', KEY, [
+      sessionRow('s1', 2000, { endedAt: '2026-08-19T09:30:00.000Z' }),
+    ]);
+
+    expect(syncRowFromDb('sessions', merged[0] ?? {}).endedAt).toBe(
+      '2026-08-19T09:30:00.000Z',
+    );
+  });
+});
+
 describe('a session push from an app before the match result', () => {
   test('keeps the match result a newer app saved', async () => {
     await repo.upsertRows('sessions', KEY, [

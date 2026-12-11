@@ -17,7 +17,7 @@ import type {
 } from '@tightlog/worker-utils/services/libsql';
 import { syncError } from './errors';
 import type { SanitizedRow } from './tables';
-import { dataColumns, mediaTables } from './tables';
+import { dataColumns, mediaTables, neverCleared } from './tables';
 import type { SyncUser } from './types';
 
 const USER_HAS_DATA_SQL = [...Object.keys(SYNC_ROW_FIELDS), 'media_objects']
@@ -687,10 +687,12 @@ export class SyncRepo {
     const sentFrom = columnCount + 6;
 
     const updates = columns
-      .map(
-        (column, i) =>
-          `${column} = CASE WHEN ?${sentFrom + i} THEN excluded.${column} ELSE ${table}.${column} END`,
-      )
+      .map((column, i) => {
+        const incoming = neverCleared(table, column)
+          ? `COALESCE(excluded.${column}, ${table}.${column})`
+          : `excluded.${column}`;
+        return `${column} = CASE WHEN ?${sentFrom + i} THEN ${incoming} ELSE ${table}.${column} END`;
+      })
       .join(', ');
 
     const sql = `

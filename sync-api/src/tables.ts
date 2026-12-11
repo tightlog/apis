@@ -142,6 +142,10 @@ export function dataColumns(table: SyncTableName): string[] {
   return fields(table).map(([, field]) => field.column);
 }
 
+export function neverCleared(table: SyncTableName, column: string): boolean {
+  return table === 'sessions' && column === 'ended_at';
+}
+
 export const mediaTables = [
   'catch_media',
   'rig_media',

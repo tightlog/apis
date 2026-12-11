@@ -361,3 +361,41 @@ describe('rows from an app before the rig sync', () => {
     });
   });
 });
+
+describe('an ended session an old app still holds open', () => {
+  test('the old app pushes it open and the server keeps it ended', async () => {
+    const { db } = await migratedDb();
+    const repo = new SyncRepo(db);
+    const key = 'e'.repeat(64);
+    const oldSession = {
+      id: 'session-left-open',
+      deletedAt: null,
+      name: null,
+      startedAt: '2026-11-01T07:00:00.000Z',
+      notes: '',
+      rodCount: null,
+      setup: '',
+      createdAt: '2026-11-01T07:00:00.000Z',
+    };
+    const ended = sanitizeRow('sessions', {
+      ...oldSession,
+      updatedAt: 1750000000000,
+      endedAt: '2026-11-01T11:00:00.000Z',
+    });
+    const open = sanitizeRow('sessions', {
+      ...oldSession,
+      updatedAt: 1750000001000,
+      endedAt: null,
+    });
+    if (!ended || !open) {
+      throw new Error('a session did not sanitize');
+    }
+
+    await repo.upsertRows('sessions', key, [ended]);
+    const merged = await repo.upsertRows('sessions', key, [open]);
+
+    expect(syncRowFromDb('sessions', merged[0] ?? {}).endedAt).toBe(
+      '2026-11-01T11:00:00.000Z',
+    );
+  });
+});

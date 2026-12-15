@@ -105,7 +105,6 @@ export const routes = [
     auth: mediaUploader,
     body: stream({
       maxBytes: SYNC_MEDIA_MAX_BYTES,
-      requireContentLength: true,
       contentType: 'application/octet-stream',
     }),
     docs: { summary: 'Upload a media file' },

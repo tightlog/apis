@@ -94,7 +94,7 @@ describe('POST /mcp', () => {
 });
 
 describe('POST /mcp, without MCP_SECRET', () => {
-  test('401: the secret the caller sends', async () => {
+  test('503: the secret the caller sends', async () => {
     const response = await callWorker(
       handler,
       new Request('https://mcp.test/mcp', {
@@ -105,7 +105,9 @@ describe('POST /mcp, without MCP_SECRET', () => {
       testEnv<Env>(),
     );
 
-    expect(response.status).toBe(401);
+    expect(response.status).toBe(503);
+
+    expect(await response.json()).toEqual({ error: 'not_configured' });
   });
 });
 

@@ -1,4 +1,4 @@
-import type { JsonValue } from '@tightlog/worker-utils/http/json';
+import type { JsonValue } from '@tightlog/worker-utils/contract';
 import { WMO_GROUP_NAMES } from '@tightlog/conditions/wmo';
 import { z } from 'zod';
 

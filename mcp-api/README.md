@@ -49,8 +49,8 @@ The on-device Apple model uses the same tools through
   `{ result }`.
 
 `apps/app/src/services/coach/coach-tools.ts` turns the declarations into AI SDK tools.
-The route checks the attestation and then refunds the quota, because it calls
-no paid model.
+The route checks the attestation. It uses its own daily quota
+(`FREE_ROUTE_QUOTA`), not the paid quota, because it calls no paid model.
 
 ## Access
 
@@ -79,9 +79,9 @@ has to live across isolates.
 - `GET /openapi.json` is the OpenAPI 3.1 document.
 - `GET /docs` is a [Scalar](https://scalar.com) page that reads it.
 
-Both need HTTP Basic auth. `DOCS_BASIC_AUTH` holds the `user:password` pair; without it both routes return 404. The responses are `no-store` and `noindex`. Set it with `wrangler secret put DOCS_BASIC_AUTH`.
+Both need HTTP Basic auth. `DOCS_BASIC_AUTH` holds the `user:password` pair; without it both routes return 404. The responses are `no-store` and `noindex`. `worker.config.ts` declares it, and the deploy uploads it. Do not set it by hand.
 
-`src/openapi.ts` lists the routes with their auth schemes and zod schemas, and `openApiDocument` from `@tightlog/worker-utils/request/openapi/openapi` builds the document from it. `test/openapi.test.ts` fails when a path in `src` is missing from that list, so a new route goes there too.
+`src/routes.ts` is the route table. Each `endpoint` gives its summary in `docs`, and its gate gives its security. `createApi` from `@tightlog/worker-utils/api` builds the document from the table, so a new route is in the document when it is in the table.
 
 The Worker has no public URL, so `bun dev` is the only way in: `DOCS_BASIC_AUTH=dev:dev` in `.dev.vars`, then open `/docs`.
 

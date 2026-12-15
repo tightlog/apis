@@ -1,17 +1,17 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { COACH_TOOL_NAMES, toolResult } from './http';
-import type { CoachToolName } from './http';
+import { COACH_TOOL_NAMES, toolResult } from '../http';
+import type { CoachToolName } from '../http';
 import type { z } from 'zod';
-import { environmentAgencyService } from './services/environment-agency-service';
-import { openMeteoService } from './services/open-meteo-service';
+import environmentAgencyService from '../services/environment-agency/environment-agency-service';
+import openMeteoService from '../services/open-meteo/open-meteo-service';
 import { solunar } from './solunar';
-import { cachedTool } from './utils/toolCache';
+import { cachedTool } from './cache';
 import {
   coordinatesInput,
   dailyForecastInput,
   hourlyForecastInput,
   solunarInput,
-} from './validation/tools';
+} from './schema';
 
 type RegisterTool = (server: McpServer, name: CoachToolName) => void;
 
@@ -25,7 +25,7 @@ interface ToolConfig<Input extends ToolInputSchema> {
   description: string;
   inputSchema: Input;
   run: (input: ToolArguments<Input>) => object | Promise<object>;
-  readsUpstream?: boolean;
+  openWorld?: boolean;
   cache?: boolean;
 }
 
@@ -33,7 +33,7 @@ function tool<Input extends ToolInputSchema>({
   description,
   inputSchema,
   run,
-  readsUpstream = true,
+  openWorld = true,
   cache = true,
 }: ToolConfig<Input>): RegisterTool {
   const schema: ToolInputSchema = inputSchema;
@@ -43,7 +43,7 @@ function tool<Input extends ToolInputSchema>({
       {
         description,
         inputSchema: schema,
-        annotations: { readOnlyHint: true, openWorldHint: readsUpstream },
+        annotations: { readOnlyHint: true, openWorldHint: openWorld },
       },
       async args => {
         // SAFETY: the SDK parses the arguments with inputSchema before it calls the handler.
@@ -62,7 +62,7 @@ const tools = {
       'Moon phase, solunar rating, the major and minor bite windows for today and the next new and full moon, with an optional rating outlook for the next days.',
     inputSchema: solunarInput,
     run: solunar,
-    readsUpstream: false,
+    openWorld: false,
     cache: false,
   }),
 

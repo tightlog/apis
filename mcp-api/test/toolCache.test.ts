@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { z } from 'zod';
-import { cachedTool } from '../src/utils/toolCache';
-import { coordinatesInput } from '../src/validation/tools';
+import { cachedTool } from '../src/tools/cache';
+import { coordinatesInput } from '../src/tools/schema';
 
 function memoryCache() {
   const entries = new Map<string, Response>();
@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 describe('cachedTool', () => {
-  test('serves a second call with the same input from the cache', async () => {
+  test('a second call with the same rounded input', async () => {
     const cache = memoryCache();
     vi.stubGlobal('caches', { default: cache });
     const seen: unknown[] = [];
@@ -44,16 +44,16 @@ describe('cachedTool', () => {
       ),
     ];
 
-    expect({ results, seen, keys: [...cache.entries.keys()] }).toEqual({
-      results: [{ level: 1.2 }, { level: 1.2 }],
-      seen: [{ latitude: 51.51, longitude: -0.13 }],
-      keys: [
-        'https://mcp-tool-cache.internal/get_river_level?latitude=51.51&longitude=-0.13',
-      ],
-    });
+    expect(results).toEqual([{ level: 1.2 }, { level: 1.2 }]);
+
+    expect(seen).toEqual([{ latitude: 51.51, longitude: -0.13 }]);
+
+    expect([...cache.entries.keys()]).toEqual([
+      'https://mcp-tool-cache.internal/get_river_level?latitude=51.51&longitude=-0.13',
+    ]);
   });
 
-  test('keys on the tool name and every input', async () => {
+  test('calls that differ by tool name or by one input', async () => {
     const cache = memoryCache();
     vi.stubGlobal('caches', { default: cache });
     const run = () => Promise.resolve({ ok: true });
@@ -75,10 +75,15 @@ describe('cachedTool', () => {
       run,
     );
 
-    expect(cache.entries.size).toBe(4);
+    expect([...cache.entries.keys()]).toEqual([
+      'https://mcp-tool-cache.internal/get_tides?latitude=50&longitude=1',
+      'https://mcp-tool-cache.internal/get_marine_conditions?latitude=50&longitude=1',
+      'https://mcp-tool-cache.internal/get_hourly_forecast?dayOffset=0&latitude=50&longitude=1',
+      'https://mcp-tool-cache.internal/get_hourly_forecast?dayOffset=1&latitude=50&longitude=1',
+    ]);
   });
 
-  test('does not cache a result that is not available', async () => {
+  test('a result that is not available', async () => {
     const cache = memoryCache();
     vi.stubGlobal('caches', { default: cache });
     const results = [{ available: false }, { available: true, level: 1.2 }];
@@ -95,10 +100,12 @@ describe('cachedTool', () => {
       run,
     );
 
-    expect({ first, second, cached: cache.entries.size }).toEqual({
-      first: { available: false },
-      second: { available: true, level: 1.2 },
-      cached: 1,
-    });
+    expect(first).toEqual({ available: false });
+
+    expect(second).toEqual({ available: true, level: 1.2 });
+
+    expect([...cache.entries.keys()]).toEqual([
+      'https://mcp-tool-cache.internal/get_river_level?latitude=50&longitude=1',
+    ]);
   });
 });

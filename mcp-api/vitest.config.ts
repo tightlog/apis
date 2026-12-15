@@ -1,8 +1,3 @@
-import { defineConfig } from 'vitest/config';
+import { workerVitestConfig } from '@tightlog/worker-utils/vitest';
 
-export default defineConfig({
-  test: {
-    include: ['test/**/*.test.ts'],
-    setupFiles: ['test/setup.ts'],
-  },
-});
+export default workerVitestConfig();

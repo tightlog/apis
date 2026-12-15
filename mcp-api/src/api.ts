@@ -7,7 +7,7 @@ import type { CommonErrorCode } from '@tightlog/worker-utils/contract';
 import type { Env } from './env';
 import { MCP_SECRET_HEADER } from './http';
 
-export const { endpoint, fail, gate, statuses, worker } = createApi<
+export const { endpoint, gate, statuses, worker } = createApi<
   Env,
   CommonErrorCode
 >({
@@ -29,10 +29,6 @@ export const serviceCaller = gate(
     },
   },
   async ({ request, env }) => {
-    if (!env.MCP_SECRET?.trim()) {
-      fail('unauthorized');
-    }
-
     await requireSecret(request, MCP_SECRET_HEADER, env.MCP_SECRET);
     await enforceRateLimit(env.MCP_RATE_LIMITER, RATE_LIMIT_KEY);
   },

@@ -1,26 +1,22 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { ResponseError } from '@tightlog/worker-utils/request/error';
-import { canClaimRevenueCatId } from '../src/revenuecat';
-import { revenueCatService } from '../src/services/revenuecat-service';
-import type { Env } from '../src/types';
+import { ResponseError } from '@tightlog/worker-utils/api';
+import { fakeFetch, testEnv } from '@tightlog/worker-utils/testing';
+import type { EnvOverrides, FetchAnswer } from '@tightlog/worker-utils/testing';
+import revenueCatService from '../src/services/revenuecat/revenuecat-service';
+import type { Env } from '../src/env';
 
 const NOW = Date.parse('2026-07-27T12:00:00.000Z');
 const APP_USER_ID = '$RCAnonymousID:8f3c2b1a4d5e6f708192a3b4c5d6e7f8';
 const TXN = '1000000652379790';
 
-type EnvOverrides = {
-  [K in keyof Env]?: Env[K];
-};
-
-function env(overrides: EnvOverrides = {}): Env {
-  return {
+function env(overrides: EnvOverrides<Env> = {}): Env {
+  return testEnv<Env>({
     TURSO_DATABASE_URL: 'libsql://test',
     SENTRY_DSN: '',
-    SENTRY_ENVIRONMENT: 'test',
     REVENUECAT_SECRET_KEY: 'sk_test',
     REVENUECAT_ENTITLEMENT_IDS: 'pro',
     ...overrides,
-  };
+  });
 }
 
 function envWithout(...keys: (keyof Env)[]): Env {
@@ -33,13 +29,18 @@ function envWithout(...keys: (keyof Env)[]): Env {
   return next;
 }
 
-async function verdict(check: Promise<void>): Promise<number | 'verified'> {
+interface Refusal {
+  status: number;
+  error: string;
+}
+
+async function verdict(check: Promise<void>): Promise<Refusal | 'verified'> {
   try {
     await check;
     return 'verified';
   } catch (error) {
     if (error instanceof ResponseError) {
-      return error.status;
+      return { status: error.status, error: error.code };
     }
 
     throw error;
@@ -64,136 +65,210 @@ function entitledSubscriber(txn = TXN) {
 }
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-function stubFetch(response: Response | Error) {
-  return vi
-    .spyOn(globalThis, 'fetch')
-    .mockImplementation(() =>
-      response instanceof Error
-        ? Promise.reject(response)
-        : Promise.resolve(response),
-    );
+function revenueCatAnswers(answer: FetchAnswer) {
+  const revenueCat = fakeFetch({ 'GET https://api.revenuecat.com/': answer });
+  vi.stubGlobal('fetch', revenueCat);
+  return revenueCat;
 }
 
-describe('canClaimRevenueCatId', () => {
-  const keyHash = 'a'.repeat(64);
+describe('revenueCatService', () => {
+  describe('canClaimRevenueCatId', () => {
+    const keyHash = 'a'.repeat(64);
 
-  test('claims the caller sync key', () => {
-    expect(canClaimRevenueCatId(keyHash, keyHash, null)).toBe(true);
+    test('the caller sync key hash', () => {
+      expect(
+        revenueCatService.canClaimRevenueCatId(keyHash, keyHash, null),
+      ).toBe(true);
+    });
+
+    test('an id that is not the sync key hash', () => {
+      expect(
+        revenueCatService.canClaimRevenueCatId('e2e-app-user', keyHash, null),
+      ).toBe(false);
+    });
+
+    test('no id', () => {
+      expect(
+        revenueCatService.canClaimRevenueCatId(null, keyHash, keyHash),
+      ).toBe(false);
+    });
+
+    test('an id RevenueCat would not issue', () => {
+      expect(
+        revenueCatService.canClaimRevenueCatId('../evil', keyHash, '../evil'),
+      ).toBe(false);
+    });
+
+    test('the pinned e2e customer', () => {
+      expect(
+        revenueCatService.canClaimRevenueCatId(
+          'e2e-app-user',
+          keyHash,
+          'e2e-app-user',
+        ),
+      ).toBe(true);
+    });
+
+    test('a pin with spaces around it', () => {
+      expect(
+        revenueCatService.canClaimRevenueCatId(
+          'e2e-app-user',
+          keyHash,
+          ' e2e-app-user ',
+        ),
+      ).toBe(true);
+    });
+
+    test('a blank pin', () => {
+      expect(
+        revenueCatService.canClaimRevenueCatId('e2e-app-user', keyHash, '  '),
+      ).toBe(false);
+    });
   });
 
-  test('rejects an id that is not the sync key', () => {
-    expect(canClaimRevenueCatId('e2e-app-user', keyHash, null)).toBe(false);
-  });
+  describe('verifyPurchaseIdentity', () => {
+    test('no REVENUECAT_SECRET_KEY', async () => {
+      const result = await verdict(
+        revenueCatService.verifyPurchaseIdentity(
+          envWithout('REVENUECAT_SECRET_KEY'),
+          APP_USER_ID,
+          TXN,
+          NOW,
+        ),
+      );
 
-  test('claims the pinned e2e customer', () => {
-    expect(canClaimRevenueCatId('e2e-app-user', keyHash, 'e2e-app-user')).toBe(
-      true,
-    );
-  });
+      expect(result).toEqual<Refusal>({
+        status: 503,
+        error: 'not_configured',
+      });
+    });
 
-  test('does not treat a blank pin as a match', () => {
-    expect(canClaimRevenueCatId('e2e-app-user', keyHash, '  ')).toBe(false);
-  });
-});
+    test('a malformed app user id, which never reaches the RevenueCat path', async () => {
+      const revenueCat = revenueCatAnswers(new Response('{}'));
 
-describe('verifyPurchaseIdentity', () => {
-  test('is unconfigured without the secret rather than open', async () => {
-    const result = await verdict(
-      revenueCatService.verifyPurchaseIdentity(
-        envWithout('REVENUECAT_SECRET_KEY'),
-        APP_USER_ID,
-        TXN,
-        NOW,
-      ),
-    );
-    expect(result).toBe(501);
-  });
+      const result = await verdict(
+        revenueCatService.verifyPurchaseIdentity(env(), '../evil', TXN, NOW),
+      );
 
-  test('rejects a malformed app user id before calling out', async () => {
-    const fetchSpy = stubFetch(new Response('{}'));
-    const result = await verdict(
-      revenueCatService.verifyPurchaseIdentity(env(), '../evil', TXN, NOW),
-    );
-    expect(result).toBe(400);
+      expect(result).toEqual<Refusal>({
+        status: 400,
+        error: 'invalid_app_user_id',
+      });
 
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
+      expect(revenueCat.calls).toEqual([]);
+    });
 
-  test('refuses when no transaction id proves ownership', async () => {
-    const fetchSpy = stubFetch(new Response('{}'));
-    const result = await verdict(
-      revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, '', NOW),
-    );
-    expect(result).toBe(400);
+    test('no transaction id', async () => {
+      const result = await verdict(
+        revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, '', NOW),
+      );
 
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
+      expect(result).toEqual<Refusal>({
+        status: 400,
+        error: 'transaction_required',
+      });
+    });
 
-  test('an unknown customer is a 404, not an adoption', async () => {
-    stubFetch(new Response('{}', { status: 404 }));
-    const result = await verdict(
-      revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
-    );
-    expect(result).toBe(404);
-  });
+    test('a transaction id with a slash', async () => {
+      const result = await verdict(
+        revenueCatService.verifyPurchaseIdentity(
+          env(),
+          APP_USER_ID,
+          'txn/1',
+          NOW,
+        ),
+      );
 
-  test('a real but un-entitled customer is refused', async () => {
-    stubFetch(
-      Response.json({
-        subscriber: {
-          entitlements: { pro: { expires_date: '2026-07-01T00:00:00Z' } },
-          subscriptions: {},
+      expect(result).toEqual<Refusal>({
+        status: 400,
+        error: 'transaction_required',
+      });
+    });
+
+    test('an unknown customer', async () => {
+      revenueCatAnswers(new Response('{}', { status: 404 }));
+
+      const result = await verdict(
+        revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
+      );
+
+      expect(result).toEqual<Refusal>({
+        status: 404,
+        error: 'unknown_customer',
+      });
+    });
+
+    test('a customer whose entitlement expired', async () => {
+      revenueCatAnswers(
+        Response.json({
+          subscriber: {
+            entitlements: { pro: { expires_date: '2026-07-01T00:00:00Z' } },
+            subscriptions: {},
+          },
+        }),
+      );
+
+      const result = await verdict(
+        revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
+      );
+
+      expect(result).toEqual<Refusal>({
+        status: 403,
+        error: 'no_active_entitlement',
+      });
+    });
+
+    test('an entitled customer whose purchase the caller does not hold', async () => {
+      revenueCatAnswers(Response.json(entitledSubscriber('victims-txn')));
+
+      const result = await verdict(
+        revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
+      );
+
+      expect(result).toEqual<Refusal>({
+        status: 403,
+        error: 'purchase_not_owned',
+      });
+    });
+
+    test('an entitled customer who holds the purchase', async () => {
+      const revenueCat = revenueCatAnswers(Response.json(entitledSubscriber()));
+
+      const result = await verdict(
+        revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
+      );
+
+      expect(result).toBe('verified');
+
+      expect(
+        revenueCat.calls.map(call => ({
+          url: call.url,
+          authorization: call.headers.get('authorization'),
+        })),
+      ).toEqual([
+        {
+          url: 'https://api.revenuecat.com/v1/subscribers/%24RCAnonymousID%3A8f3c2b1a4d5e6f708192a3b4c5d6e7f8',
+          authorization: 'Bearer sk_test',
         },
-      }),
-    );
+      ]);
+    });
 
-    const result = await verdict(
-      revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
-    );
-    expect(result).toBe(403);
-  });
+    test('RevenueCat down', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      revenueCatAnswers(new Error('network down'));
 
-  test('an entitled customer whose purchase the caller does not hold is refused', async () => {
-    stubFetch(Response.json(entitledSubscriber('victims-txn')));
+      const result = await verdict(
+        revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
+      );
 
-    const result = await verdict(
-      revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
-    );
-    expect(result).toBe(403);
-  });
-
-  test('an entitled customer who holds the purchase verifies', async () => {
-    const fetchSpy = stubFetch(Response.json(entitledSubscriber()));
-
-    const result = await verdict(
-      revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
-    );
-    expect(result).toBe('verified');
-
-    const firstCall = fetchSpy.mock.calls[0];
-    if (firstCall === undefined) {
-      throw new Error('expected a RevenueCat fetch');
-    }
-
-    const [url, init] = firstCall;
-
-    expect(url).toBe(
-      'https://api.revenuecat.com/v1/subscribers/%24RCAnonymousID%3A8f3c2b1a4d5e6f708192a3b4c5d6e7f8',
-    );
-
-    expect(new Headers(init?.headers).get('authorization')).toBe(
-      'Bearer sk_test',
-    );
-  });
-
-  test('a RevenueCat outage fails', async () => {
-    stubFetch(new Error('network down'));
-    const result = await verdict(
-      revenueCatService.verifyPurchaseIdentity(env(), APP_USER_ID, TXN, NOW),
-    );
-    expect(result).toBe(502);
+      expect(result).toEqual<Refusal>({
+        status: 502,
+        error: 'revenuecat_unreachable',
+      });
+    });
   });
 });

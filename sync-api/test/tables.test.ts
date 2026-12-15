@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { SqlRow } from '@tightlog/worker-utils/services/libsql';
+import type { SqlRow } from '@tightlog/worker-utils/sql';
 import {
   BAIT_TEXT_MAX,
   METHOD_TEXT_MAX,
@@ -14,16 +14,18 @@ import {
   SYNC_TEXT_MAX,
 } from '../src/http';
 
-import type { SanitizedRow, SyncRowInput } from '../src/tables';
-import { migratedDb } from './sqlite-db';
-import { SyncRepo } from '../src/repo';
+import type { SanitizedRow, SyncRowInput } from '../src/rows/tables';
+import { syncRepositories } from './__fixtures__/syncRepositories.fixture';
 import {
   dataColumns,
   MAX_FUTURE_SKEW_MS,
   sanitizeRow,
   syncRowFromDb,
   syncRowSchema,
-} from '../src/tables';
+} from '../src/rows/tables';
+import { syncDb } from './__fixtures__/syncRequest.fixture';
+
+const NOW_MS = 1_800_000_000_000;
 
 type ColumnValues = Record<string, SanitizedRow['values'][number]>;
 
@@ -39,61 +41,75 @@ function byColumn(
 
 describe('sanitizeRow', () => {
   test('a null row', () => {
-    expect(sanitizeRow('catches', syncRowSchema.parse(null))).toEqual(null);
+    expect(sanitizeRow('catches', syncRowSchema.parse(null), NOW_MS)).toEqual(
+      null,
+    );
   });
 
   test('a non-object row', () => {
-    expect(sanitizeRow('catches', syncRowSchema.parse('nope'))).toEqual(null);
+    expect(sanitizeRow('catches', syncRowSchema.parse('nope'), NOW_MS)).toEqual(
+      null,
+    );
   });
 
   test('an empty object', () => {
-    expect(sanitizeRow('catches', {})).toEqual(null);
+    expect(sanitizeRow('catches', {}, NOW_MS)).toEqual(null);
   });
 
   test('a row with only an id', () => {
-    expect(sanitizeRow('catches', { id: 'a' })).toEqual(null);
+    expect(sanitizeRow('catches', { id: 'a' }, NOW_MS)).toEqual(null);
   });
 
   test('an empty id', () => {
-    expect(sanitizeRow('catches', { id: '', updatedAt: 5 })).toEqual(null);
+    expect(sanitizeRow('catches', { id: '', updatedAt: 5 }, NOW_MS)).toEqual(
+      null,
+    );
   });
 
   test('an updatedAt of zero', () => {
-    expect(sanitizeRow('catches', { id: 'a', updatedAt: 0 })).toEqual(null);
+    expect(sanitizeRow('catches', { id: 'a', updatedAt: 0 }, NOW_MS)).toEqual(
+      null,
+    );
   });
 
   test('an updatedAt of NaN', () => {
-    expect(sanitizeRow('catches', { id: 'a', updatedAt: NaN })).toEqual(null);
+    expect(sanitizeRow('catches', { id: 'a', updatedAt: NaN }, NOW_MS)).toEqual(
+      null,
+    );
   });
 
   test('coerces a full catch row to DB column values', () => {
-    const row = sanitizeRow('catches', {
-      id: 'uuid-1',
-      updatedAt: 1750000000000,
-      deletedAt: null,
-      species: 'Carp',
-      weightKg: 9.5,
-      lengthCm: null,
-      caughtAt: '2026-07-01T10:00:00.000Z',
-      timeUnknown: true,
-      spotId: 'spot-uuid',
-      sessionId: null,
-      method: 'feeder',
-      weather: 'cloudy',
-      airTempC: 18.2,
-      windKph: 12,
-      pressureHpa: 1013,
-      latitude: 53.4084,
-      longitude: -2.9916,
-      released: true,
-      landed: true,
-      pinned: false,
-      bait: 'boilie',
-      hookBait: 'wafter',
-      rigId: 'rig-uuid',
-      notes: 'margin bite',
-      createdAt: '2026-07-01T10:05:00.000Z',
-    });
+    const row = sanitizeRow(
+      'catches',
+      {
+        id: 'uuid-1',
+        updatedAt: 1750000000000,
+        deletedAt: null,
+        species: 'Carp',
+        weightKg: 9.5,
+        lengthCm: null,
+        caughtAt: '2026-07-01T10:00:00.000Z',
+        timeUnknown: true,
+        spotId: 'spot-uuid',
+        sessionId: null,
+        method: 'feeder',
+        weather: 'cloudy',
+        airTempC: 18.2,
+        windKph: 12,
+        pressureHpa: 1013,
+        latitude: 53.4084,
+        longitude: -2.9916,
+        released: true,
+        landed: true,
+        pinned: false,
+        bait: 'boilie',
+        hookBait: 'wafter',
+        rigId: 'rig-uuid',
+        notes: 'margin bite',
+        createdAt: '2026-07-01T10:05:00.000Z',
+      },
+      NOW_MS,
+    );
     expect({
       id: row?.id,
       updatedAtMs: row?.updatedAtMs,
@@ -147,6 +163,7 @@ describe('sanitizeRow', () => {
         landed: undefined,
         pinned: 1,
       }),
+      NOW_MS,
     );
     expect(row).not.toBeNull();
 
@@ -173,6 +190,7 @@ describe('sanitizeRow', () => {
         depthM: 'deep',
         distanceM: '32',
       }),
+      NOW_MS,
     );
 
     const values = byColumn('catches', row);
@@ -183,22 +201,30 @@ describe('sanitizeRow', () => {
   });
 
   test('keeps a deletedAt timestamp', () => {
-    const row = sanitizeRow('spots', {
-      id: 'spot-1',
-      updatedAt: 10,
-      deletedAt: '2026-07-20T00:00:00.000Z',
-      name: 'Willow Lake',
-    });
+    const row = sanitizeRow(
+      'spots',
+      {
+        id: 'spot-1',
+        updatedAt: 10,
+        deletedAt: '2026-07-20T00:00:00.000Z',
+        name: 'Willow Lake',
+      },
+      NOW_MS,
+    );
     expect(row!.deletedAt).toBe('2026-07-20T00:00:00.000Z');
   });
 
   test('caps an oversized deletedAt like every other synced string', () => {
-    const row = sanitizeRow('spots', {
-      id: 'spot-1',
-      updatedAt: 10,
-      deletedAt: 'x'.repeat(SYNC_TEXT_MAX + 1),
-      notes: 'y'.repeat(SYNC_TEXT_MAX + 1),
-    });
+    const row = sanitizeRow(
+      'spots',
+      {
+        id: 'spot-1',
+        updatedAt: 10,
+        deletedAt: 'x'.repeat(SYNC_TEXT_MAX + 1),
+        notes: 'y'.repeat(SYNC_TEXT_MAX + 1),
+      },
+      NOW_MS,
+    );
     expect(row!.deletedAt).toHaveLength(SYNC_TEXT_MAX);
 
     expect(byColumn('spots', row)['notes']).toHaveLength(SYNC_TEXT_MAX);
@@ -208,11 +234,15 @@ describe('sanitizeRow', () => {
     expect(
       byColumn(
         'catches',
-        sanitizeRow('catches', {
-          id: 'catch-1',
-          updatedAt: 10,
-          species: 's'.repeat(SPECIES_NAME_MAX + 50),
-        }),
+        sanitizeRow(
+          'catches',
+          {
+            id: 'catch-1',
+            updatedAt: 10,
+            species: 's'.repeat(SPECIES_NAME_MAX + 50),
+          },
+          NOW_MS,
+        ),
       )['species'],
     ).toHaveLength(SPECIES_NAME_MAX);
   });
@@ -221,11 +251,15 @@ describe('sanitizeRow', () => {
     expect(
       byColumn(
         'catches',
-        sanitizeRow('catches', {
-          id: 'catch-1',
-          updatedAt: 10,
-          bait: 'b'.repeat(BAIT_TEXT_MAX + 50),
-        }),
+        sanitizeRow(
+          'catches',
+          {
+            id: 'catch-1',
+            updatedAt: 10,
+            bait: 'b'.repeat(BAIT_TEXT_MAX + 50),
+          },
+          NOW_MS,
+        ),
       )['bait'],
     ).toHaveLength(BAIT_TEXT_MAX);
   });
@@ -234,11 +268,15 @@ describe('sanitizeRow', () => {
     expect(
       byColumn(
         'catches',
-        sanitizeRow('catches', {
-          id: 'catch-1',
-          updatedAt: 10,
-          hookBait: 'h'.repeat(BAIT_TEXT_MAX + 50),
-        }),
+        sanitizeRow(
+          'catches',
+          {
+            id: 'catch-1',
+            updatedAt: 10,
+            hookBait: 'h'.repeat(BAIT_TEXT_MAX + 50),
+          },
+          NOW_MS,
+        ),
       )['hook_bait'],
     ).toHaveLength(BAIT_TEXT_MAX);
   });
@@ -247,11 +285,15 @@ describe('sanitizeRow', () => {
     expect(
       byColumn(
         'catches',
-        sanitizeRow('catches', {
-          id: 'catch-1',
-          updatedAt: 10,
-          method: 'm'.repeat(METHOD_TEXT_MAX + 50),
-        }),
+        sanitizeRow(
+          'catches',
+          {
+            id: 'catch-1',
+            updatedAt: 10,
+            method: 'm'.repeat(METHOD_TEXT_MAX + 50),
+          },
+          NOW_MS,
+        ),
       )['method'],
     ).toHaveLength(METHOD_TEXT_MAX);
   });
@@ -260,11 +302,15 @@ describe('sanitizeRow', () => {
     expect(
       byColumn(
         'spots',
-        sanitizeRow('spots', {
-          id: 'spot-1',
-          updatedAt: 10,
-          name: 'n'.repeat(SPOT_NAME_MAX + 1),
-        }),
+        sanitizeRow(
+          'spots',
+          {
+            id: 'spot-1',
+            updatedAt: 10,
+            name: 'n'.repeat(SPOT_NAME_MAX + 1),
+          },
+          NOW_MS,
+        ),
       )['name'],
     ).toHaveLength(SPOT_NAME_MAX);
   });
@@ -288,14 +334,6 @@ describe('sanitizeRow', () => {
       nowMs,
     );
     expect(row!.updatedAtMs).toBe(nowMs - 5_000);
-  });
-
-  test('does not clamp when no Worker clock is supplied', () => {
-    const row = sanitizeRow('catches', {
-      id: 'x',
-      updatedAt: 9_999_999_999_999,
-    });
-    expect(row!.updatedAtMs).toBe(9_999_999_999_999);
   });
 });
 
@@ -402,7 +440,7 @@ describe('syncRowFromDb', () => {
       createdAt: '2026-07-01T06:00:00.000Z',
     };
 
-    const sanitized = sanitizeRow('sessions', input)!;
+    const sanitized = sanitizeRow('sessions', input, NOW_MS)!;
     const columns = dataColumns('sessions');
     const dbRow: SqlRow = {};
     dbRow['id'] = sanitized.id;
@@ -422,11 +460,15 @@ describe('syncRowFromDb', () => {
 
 describe('catch quantity', () => {
   test('stores the net a newer build sends', () => {
-    const row = sanitizeRow('catches', {
-      id: 'catch-net',
-      updatedAt: 1750000000000,
-      quantity: 12,
-    });
+    const row = sanitizeRow(
+      'catches',
+      {
+        id: 'catch-net',
+        updatedAt: 1750000000000,
+        quantity: 12,
+      },
+      NOW_MS,
+    );
 
     expect(byColumn('catches', row)['quantity']).toBe(12);
   });
@@ -439,6 +481,7 @@ describe('catch quantity', () => {
         updatedAt: 1750000000000,
         quantity: 0,
       }),
+      NOW_MS,
     );
 
     expect(byColumn('catches', row)['quantity']).toBe(1);
@@ -452,6 +495,7 @@ describe('catch quantity', () => {
         updatedAt: 1750000000000,
         quantity: -3,
       }),
+      NOW_MS,
     );
 
     expect(byColumn('catches', row)['quantity']).toBe(1);
@@ -465,6 +509,7 @@ describe('catch quantity', () => {
         updatedAt: 1750000000000,
         quantity: 'twelve',
       }),
+      NOW_MS,
     );
 
     expect(byColumn('catches', row)['quantity']).toBe(1);
@@ -478,6 +523,7 @@ describe('catch quantity', () => {
         updatedAt: 1750000000000,
         quantity: null,
       }),
+      NOW_MS,
     );
 
     expect(byColumn('catches', row)['quantity']).toBe(1);
@@ -491,6 +537,7 @@ describe('catch quantity', () => {
         updatedAt: 1750000000000,
         quantity: 2.7,
       }),
+      NOW_MS,
     );
 
     expect(byColumn('catches', row)['quantity']).toBe(2);
@@ -504,6 +551,7 @@ describe('catch quantity', () => {
         updatedAt: 1750000000000,
         quantity: 5000,
       }),
+      NOW_MS,
     );
 
     expect(byColumn('catches', row)['quantity']).toBe(999);
@@ -518,17 +566,21 @@ describe('catch quantity', () => {
 
 describe('session rows', () => {
   test('stores a session from a build without the place fields as their empty defaults', () => {
-    const row = sanitizeRow('sessions', {
-      id: 'sess-old',
-      updatedAt: 1750000000000,
-      name: null,
-      startedAt: '2026-07-01T06:00:00.000Z',
-      endedAt: null,
-      notes: '',
-      rodCount: null,
-      setup: '',
-      createdAt: '2026-07-01T06:00:00.000Z',
-    });
+    const row = sanitizeRow(
+      'sessions',
+      {
+        id: 'sess-old',
+        updatedAt: 1750000000000,
+        name: null,
+        startedAt: '2026-07-01T06:00:00.000Z',
+        endedAt: null,
+        notes: '',
+        rodCount: null,
+        setup: '',
+        createdAt: '2026-07-01T06:00:00.000Z',
+      },
+      NOW_MS,
+    );
     const values = byColumn('sessions', row);
 
     expect({
@@ -558,6 +610,7 @@ describe('session rows', () => {
         updatedAt: 1750000000000,
         airTempC: 'warm',
       }),
+      NOW_MS,
     );
 
     expect(byColumn('sessions', row)['air_temp_c']).toBeNull();
@@ -571,6 +624,7 @@ describe('session rows', () => {
         updatedAt: 1750000000000,
         pressureHpa: '1003',
       }),
+      NOW_MS,
     );
 
     expect(byColumn('sessions', row)['pressure_hpa']).toBeNull();
@@ -584,6 +638,7 @@ describe('session rows', () => {
         updatedAt: 1750000000000,
         spotId: 42,
       }),
+      NOW_MS,
     );
 
     expect(byColumn('sessions', row)['spot_id']).toBeNull();
@@ -592,12 +647,16 @@ describe('session rows', () => {
 
 describe('session match result', () => {
   test('stores a session from a build without the match fields as their empty defaults', () => {
-    const row = sanitizeRow('sessions', {
-      id: 'sess-old',
-      updatedAt: 1750000000000,
-      startedAt: '2026-07-01T06:00:00.000Z',
-      createdAt: '2026-07-01T06:00:00.000Z',
-    });
+    const row = sanitizeRow(
+      'sessions',
+      {
+        id: 'sess-old',
+        updatedAt: 1750000000000,
+        startedAt: '2026-07-01T06:00:00.000Z',
+        createdAt: '2026-07-01T06:00:00.000Z',
+      },
+      NOW_MS,
+    );
     const values = byColumn('sessions', row);
     const matchColumns = [
       'competition_id',
@@ -623,13 +682,17 @@ describe('session match result', () => {
   });
 
   test('a DNW reads back as a flag, not a weight', () => {
-    const row = sanitizeRow('sessions', {
-      id: 'sess-dnw',
-      updatedAt: 1750000000000,
-      matchDnw: true,
-      matchTotalKg: 'none',
-      matchRank: 24,
-    });
+    const row = sanitizeRow(
+      'sessions',
+      {
+        id: 'sess-dnw',
+        updatedAt: 1750000000000,
+        matchDnw: true,
+        matchTotalKg: 'none',
+        matchRank: 24,
+      },
+      NOW_MS,
+    );
     const values = byColumn('sessions', row);
 
     expect({
@@ -642,11 +705,15 @@ describe('session match result', () => {
 
 describe('the river gauge and level', () => {
   test('a spot from a build without the river fields', () => {
-    const row = sanitizeRow('spots', {
-      id: 'spot-old',
-      updatedAt: 1750000000000,
-      name: 'Almond at Almondell',
-    });
+    const row = sanitizeRow(
+      'spots',
+      {
+        id: 'spot-old',
+        updatedAt: 1750000000000,
+        name: 'Almond at Almondell',
+      },
+      NOW_MS,
+    );
     const values = byColumn('spots', row);
 
     expect(
@@ -657,11 +724,15 @@ describe('the river gauge and level', () => {
   });
 
   test('a catch from a build without the river fields', () => {
-    const row = sanitizeRow('catches', {
-      id: 'catch-old',
-      updatedAt: 1750000000000,
-      species: 'Brown trout',
-    });
+    const row = sanitizeRow(
+      'catches',
+      {
+        id: 'catch-old',
+        updatedAt: 1750000000000,
+        species: 'Brown trout',
+      },
+      NOW_MS,
+    );
     const values = byColumn('catches', row);
 
     expect(
@@ -670,11 +741,15 @@ describe('the river gauge and level', () => {
   });
 
   test('a session from a build without the river fields', () => {
-    const row = sanitizeRow('sessions', {
-      id: 'sess-old',
-      updatedAt: 1750000000000,
-      startedAt: '2026-07-01T06:00:00.000Z',
-    });
+    const row = sanitizeRow(
+      'sessions',
+      {
+        id: 'sess-old',
+        updatedAt: 1750000000000,
+        startedAt: '2026-07-01T06:00:00.000Z',
+      },
+      NOW_MS,
+    );
     const values = byColumn('sessions', row);
 
     expect(
@@ -683,16 +758,20 @@ describe('the river gauge and level', () => {
   });
 
   test('a spot with a gauge and both alerts', () => {
-    const row = sanitizeRow('spots', {
-      id: 'spot-1',
-      updatedAt: 1750000000000,
-      name: 'Aeron',
-      gaugeId: 'nrw:4078',
-      gaugeName: 'Aberaeron',
-      alertAboveM: 1,
-      alertBelowM: 0.4,
-      riverLevelM: 2,
-    });
+    const row = sanitizeRow(
+      'spots',
+      {
+        id: 'spot-1',
+        updatedAt: 1750000000000,
+        name: 'Aeron',
+        gaugeId: 'nrw:4078',
+        gaugeName: 'Aberaeron',
+        alertAboveM: 1,
+        alertBelowM: 0.4,
+        riverLevelM: 2,
+      },
+      NOW_MS,
+    );
     const values = byColumn('spots', row);
 
     expect({
@@ -713,16 +792,20 @@ describe('the river gauge and level', () => {
 
 describe('catch_media rows', () => {
   test('sanitizes a media row into its column values', () => {
-    const row = sanitizeRow('catch_media', {
-      id: 'media-uuid',
-      catchId: 'catch-uuid',
-      basename: 'a'.repeat(64) + '.jpg',
-      kind: 'photo',
-      position: 2,
-      createdAt: '2026-07-01T06:00:00.000Z',
-      updatedAt: 1000,
-      deletedAt: null,
-    });
+    const row = sanitizeRow(
+      'catch_media',
+      {
+        id: 'media-uuid',
+        catchId: 'catch-uuid',
+        basename: 'a'.repeat(64) + '.jpg',
+        kind: 'photo',
+        position: 2,
+        createdAt: '2026-07-01T06:00:00.000Z',
+        updatedAt: 1000,
+        deletedAt: null,
+      },
+      NOW_MS,
+    );
 
     expect(byColumn('catch_media', row)).toEqual<ColumnValues>({
       catch_id: 'catch-uuid',
@@ -734,11 +817,15 @@ describe('catch_media rows', () => {
   });
 
   test('falls back to photo for an unknown kind', () => {
-    const row = sanitizeRow('catch_media', {
-      id: 'media-uuid',
-      kind: 'audio',
-      updatedAt: 1000,
-    });
+    const row = sanitizeRow(
+      'catch_media',
+      {
+        id: 'media-uuid',
+        kind: 'audio',
+        updatedAt: 1000,
+      },
+      NOW_MS,
+    );
     expect(byColumn('catch_media', row)['kind']).toBe('photo');
   });
 
@@ -746,11 +833,15 @@ describe('catch_media rows', () => {
     expect(
       byColumn(
         'catch_media',
-        sanitizeRow('catch_media', {
-          id: 'a',
-          position: 99,
-          updatedAt: 1,
-        }),
+        sanitizeRow(
+          'catch_media',
+          {
+            id: 'a',
+            position: 99,
+            updatedAt: 1,
+          },
+          NOW_MS,
+        ),
       )['position'],
     ).toEqual(5);
   });
@@ -759,11 +850,15 @@ describe('catch_media rows', () => {
     expect(
       byColumn(
         'catch_media',
-        sanitizeRow('catch_media', {
-          id: 'b',
-          position: -4,
-          updatedAt: 1,
-        }),
+        sanitizeRow(
+          'catch_media',
+          {
+            id: 'b',
+            position: -4,
+            updatedAt: 1,
+          },
+          NOW_MS,
+        ),
       )['position'],
     ).toEqual(0);
   });
@@ -772,11 +867,15 @@ describe('catch_media rows', () => {
     expect(
       byColumn(
         'catch_media',
-        sanitizeRow('catch_media', {
-          id: 'c',
-          position: 'first',
-          updatedAt: 1,
-        }),
+        sanitizeRow(
+          'catch_media',
+          {
+            id: 'c',
+            position: 'first',
+            updatedAt: 1,
+          },
+          NOW_MS,
+        ),
       )['position'],
     ).toEqual(0);
   });
@@ -843,6 +942,7 @@ describe('session_events rows', () => {
         updatedAt: 1750000000000,
         line: 13,
       }),
+      NOW_MS,
     );
 
     expect(byColumn('session_events', row)['line']).toBe('');
@@ -856,16 +956,21 @@ describe('session_events rows', () => {
         updatedAt: 1750000000000,
         converted: 'yes',
       }),
+      NOW_MS,
     );
 
     expect(byColumn('session_events', row)['converted']).toBe(0);
   });
 
   test('an event with no kind', () => {
-    const row = sanitizeRow('session_events', {
-      id: 'event-bare',
-      updatedAt: 1750000000000,
-    });
+    const row = sanitizeRow(
+      'session_events',
+      {
+        id: 'event-bare',
+        updatedAt: 1750000000000,
+      },
+      NOW_MS,
+    );
 
     expect(byColumn('session_events', row)['kind']).toBe('');
   });
@@ -907,13 +1012,17 @@ const rig = {
 
 describe('rig_media rows', () => {
   test('keeps the rig photo position inside the rig photo limit', () => {
-    const row = sanitizeRow('rig_media', {
-      id: 'rig-photo',
-      updatedAt: 1750000000000,
-      rigId: 'rig-uuid',
-      basename: 'a.jpg',
-      position: 40,
-    });
+    const row = sanitizeRow(
+      'rig_media',
+      {
+        id: 'rig-photo',
+        updatedAt: 1750000000000,
+        rigId: 'rig-uuid',
+        basename: 'a.jpg',
+        position: 40,
+      },
+      NOW_MS,
+    );
 
     expect(byColumn('rig_media', row)['position']).toBe(MAX_RIG_MEDIA - 1);
   });
@@ -956,7 +1065,7 @@ describe('data columns', () => {
   test.each(Object.keys(SYNC_ROW_FIELDS))(
     'every %s field maps to a column the migrations create',
     async table => {
-      const { client } = await migratedDb();
+      const { client } = await syncDb();
       const { rows } = await client.execute(`PRAGMA table_info(${table})`);
       const created = new Set(rows.map(row => row['name']));
       // SAFETY: the keys of SYNC_ROW_FIELDS are the table names.
@@ -979,7 +1088,7 @@ function sanitizeRowOrThrow(
   table: SyncTableName,
   input: SyncRowInput,
 ): SanitizedRow {
-  const row = sanitizeRow(table, input);
+  const row = sanitizeRow(table, input, NOW_MS);
   if (!row) {
     throw new Error(`the ${table} row did not sanitize`);
   }
@@ -991,10 +1100,10 @@ describe('the migrated tables', () => {
   const key = 'e'.repeat(64);
 
   test.each(sampleRows)('round-trip a %s row', async (table, sample) => {
-    const repo = new SyncRepo((await migratedDb()).db);
+    const repo = syncRepositories((await syncDb()).db);
 
     await repo.upsertRows(table, key, [sanitizeRowOrThrow(table, sample)]);
-    const { rows } = await repo.listSince(table, key, 0);
+    const { rows } = await repo.syncRows.listSince(table, key, 0);
 
     expect(rows.map(stored => syncRowFromDb(table, stored))).toEqual([sample]);
   });
@@ -1002,7 +1111,7 @@ describe('the migrated tables', () => {
   test.each(sampleRows)(
     'soft-delete a %s row that a newer push deletes',
     async (table, sample) => {
-      const repo = new SyncRepo((await migratedDb()).db);
+      const repo = syncRepositories((await syncDb()).db);
       const deleted = sanitizeRowOrThrow(table, {
         ...sample,
         updatedAt: Number(sample['updatedAt']) + 4000,
@@ -1021,15 +1130,19 @@ describe('the migrated tables', () => {
   );
 
   test('a user with no rows has no data', async () => {
-    const repo = new SyncRepo((await migratedDb()).db);
+    const repo = syncRepositories((await syncDb()).db);
 
-    expect(await repo.userHasData(await repo.ensureUserId(key))).toBe(false);
+    expect(
+      await repo.identities.userHasData(
+        await repo.identities.ensureUserId(key),
+      ),
+    ).toBe(false);
   });
 
   test.each(Object.keys(SYNC_ROW_FIELDS))(
     'a user with only a %s row has data',
     async table => {
-      const repo = new SyncRepo((await migratedDb()).db);
+      const repo = syncRepositories((await syncDb()).db);
       // SAFETY: the keys of SYNC_ROW_FIELDS are the table names.
       const name = table as SyncTableName;
 
@@ -1037,7 +1150,11 @@ describe('the migrated tables', () => {
         sanitizeRowOrThrow(name, { id: 'row', updatedAt: 1750000000000 }),
       ]);
 
-      expect(await repo.userHasData(await repo.ensureUserId(key))).toBe(true);
+      expect(
+        await repo.identities.userHasData(
+          await repo.identities.ensureUserId(key),
+        ),
+      ).toBe(true);
     },
   );
 });

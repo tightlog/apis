@@ -1,7 +1,4 @@
-import { withWorkerSentry } from '@tightlog/worker-utils/worker/define';
-import { handler } from './handler';
-import type { Env } from './types';
+import { serveWorker } from '@tightlog/worker-utils/worker';
+import sync from './routes';
 
-export default withWorkerSentry<Env, typeof handler>(handler, {
-  deniedHeaders: [],
-});
+export default serveWorker(sync);

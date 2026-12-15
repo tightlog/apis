@@ -1,18 +1,20 @@
 import { beforeAll, describe, expect, test } from 'vitest';
-import { sha256HexOfText } from '@tightlog/worker-utils/utils/sha256';
+import { sha256HexOfText } from '@tightlog/common/encoding';
 import {
   decryptKeyEscrow,
   encryptKeyEscrow,
   EscrowMismatchError,
   EscrowSecretError,
   isEscrowSecret,
-} from '../src/key-escrow';
-import type { EscrowBinding } from '../src/key-escrow';
+} from '../src/escrow/cipher';
+import type { EscrowBinding } from '../src/escrow/cipher';
 
 const SECRET = Buffer.from('a'.repeat(32)).toString('base64');
 const OTHER_SECRET = Buffer.from('b'.repeat(32)).toString('base64');
 const SHORT_SECRET = Buffer.from('a'.repeat(16)).toString('base64');
 const SYNC_KEY = `logbook-key-${'c'.repeat(64)}`;
+const FIXED_ESCROW =
+  'v2.0TgNLEhZcM1oGKuL.S1eRQBftWw/mcrL2inFjUkCFHGP8QXGM2MX3Nf9Z4sVpatuQXk3DJNIuJUDRb5WvNHPWfJreDCnlAkZyNQcXJPUPjhFiyEGR14wBopvJE86inalPlf2Wk+CWS3M=';
 const OTHER_KEY = `logbook-key-${'d'.repeat(64)}`;
 
 let binding: EscrowBinding;
@@ -85,6 +87,16 @@ describe('key escrow encryption', () => {
     ).rejects.toThrow();
   });
 
+  test('opens a ciphertext that the Buffer-based cipher wrote', async () => {
+    expect(
+      await decryptKeyEscrow(SECRET, FIXED_ESCROW, {
+        userId: 'user-1',
+        keyHash:
+          'be600e5ef12e0d43f8575c303479d304ed94035535baa1bc967c6c3f05d13eeb',
+      }),
+    ).toBe(SYNC_KEY);
+  });
+
   test('still opens an unbound ciphertext when the key matches the row hash', async () => {
     const escrowed = await legacyEscrow(SECRET, SYNC_KEY);
     expect(await decryptKeyEscrow(SECRET, escrowed, binding)).toBe(SYNC_KEY);
@@ -105,6 +117,24 @@ describe('escrow secret', () => {
     expect(isEscrowSecret(SHORT_SECRET)).toBe(false);
 
     expect(isEscrowSecret('not base64 at all')).toBe(false);
+  });
+
+  test('accepts the secret without padding, with spaces or in the URL-safe alphabet', () => {
+    expect(isEscrowSecret(SECRET.replaceAll('=', ''))).toBe(true);
+
+    expect(isEscrowSecret(` ${SECRET}`)).toBe(true);
+
+    expect(
+      isEscrowSecret(
+        Buffer.from('\xFB'.repeat(32), 'latin1').toString('base64url'),
+      ),
+    ).toBe(true);
+  });
+
+  test('a malformed secret fails encryption with the secret error', async () => {
+    await expect(
+      encryptKeyEscrow('not base64!!', SYNC_KEY, binding),
+    ).rejects.toBeInstanceOf(EscrowSecretError);
   });
 
   test('encryption refuses a secret of the wrong length', async () => {

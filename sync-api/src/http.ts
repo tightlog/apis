@@ -1,11 +1,13 @@
-import type { AttestErrorCode } from '@tightlog/worker-utils/http/attest';
-import type { RequestErrorCode } from '@tightlog/worker-utils/http/error-code';
-import { bytesToHex } from '@tightlog/worker-utils/http/hex';
+import type {
+  AttestErrorCode,
+  MediaExtension,
+  RequestErrorCode,
+} from '@tightlog/worker-utils/contract';
+import { bytesToHex } from '@tightlog/common/encoding';
 import {
   isMediaExtension,
   mediaContentType,
-} from '@tightlog/worker-utils/http/media';
-import type { MediaExtension } from '@tightlog/worker-utils/http/media';
+} from '@tightlog/worker-utils/contract';
 import {
   BAIT_TEXT_MAX,
   METHOD_TEXT_MAX,
@@ -37,7 +39,7 @@ export const SYNC_KEY_PREFIX = 'logbook-key-';
 
 export const SYNC_KEY_BYTES = 32;
 
-const SYNC_KEY_HEX = new RegExp(`^[0-9a-f]{${SYNC_KEY_BYTES * 2}}$`);
+const HEX_256_BIT = new RegExp(`^[0-9a-f]{${SYNC_KEY_BYTES * 2}}$`);
 
 export function syncKeyFromBytes(bytes: Uint8Array): SyncKey {
   // SAFETY: the prefix plus hex bytes is the sync key format isSyncKey checks.
@@ -47,19 +49,26 @@ export function syncKeyFromBytes(bytes: Uint8Array): SyncKey {
 export function isSyncKey(token: string): token is SyncKey {
   return (
     token.startsWith(SYNC_KEY_PREFIX) &&
-    SYNC_KEY_HEX.test(token.slice(SYNC_KEY_PREFIX.length))
+    HEX_256_BIT.test(token.slice(SYNC_KEY_PREFIX.length))
   );
 }
 
-const SYNC_IDENTITY_ID_PATTERN = /^[0-9a-f]{64}$/;
-
 export function isSyncIdentityId(value: string): boolean {
-  return SYNC_IDENTITY_ID_PATTERN.test(value);
+  return HEX_256_BIT.test(value);
 }
 
 export const SCHEMA_VERSION_HEADER = 'x-tightlog-schema-version';
 
 export const SYNC_SCHEMA_VERSION = 1;
+
+export function isOutdatedSchemaVersion(header: string | null): boolean {
+  if (header === null) {
+    return false;
+  }
+
+  const version = Number(header);
+  return !Number.isInteger(version) || version < SYNC_SCHEMA_VERSION;
+}
 
 export const SYNC_SINCE_PARAM = 'since';
 
@@ -109,11 +118,13 @@ export function isMediaQuotaCode(value: string): value is MediaQuotaCode {
   return value === 'media_quota_bytes' || value === 'media_quota_objects';
 }
 
+export const ADOPT_PURCHASE_PATH = '/v1/sync/adopt-purchase';
+
 export function adoptPurchaseChallenge(
   appUserId: string,
   keyHash: string,
 ): string {
-  return `POST\n/v1/sync/adopt-purchase\n${appUserId}\n${keyHash}`;
+  return `POST\n${ADOPT_PURCHASE_PATH}\n${appUserId}\n${keyHash}`;
 }
 
 export interface RegisterBody {
@@ -176,7 +187,7 @@ export interface MediaStatusResponse {
   usage?: MediaUsage;
 }
 
-export const RECOVERY_NOTICE_KINDS = ['account_relinked'] as const;
+const RECOVERY_NOTICE_KINDS = ['account_relinked'] as const;
 
 export type RecoveryNoticeKind = (typeof RECOVERY_NOTICE_KINDS)[number];
 

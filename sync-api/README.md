@@ -2,7 +2,7 @@
 
 Cloudflare Worker that syncs a local-first fishing logbook to [Turso](https://turso.tech) (libsql) for [tightlog.com](https://tightlog.com).
 
-This repository is the public mirror of the sync Worker. Deploy hostnames, Cloudflare resource ids, and operator runbooks stay in the private monorepo.
+The public mirror of the sync Worker is a read-only source snapshot. It does not include the shared `@tightlog/*` packages, so the code does not build there. Deploy hostnames, Cloudflare resource ids, and operator runbooks stay in the private monorepo.
 
 ## What it does
 
@@ -22,11 +22,9 @@ This repository is the public mirror of the sync Worker. Deploy hostnames, Cloud
 
 ## App Attest root CA
 
-`vendor/app-attest` ships a **placeholder** PEM on purpose. Download Apple's App Attestation Root CA and replace `APPLE_APP_ATTEST_ROOT_CA_PEM` before you verify attestations:
+Attestation checks use the private `@tightlog/app-attest` package, which the public mirror does not include. That package verifies against Apple's App Attestation Root CA:
 
 https://www.apple.com/certificateauthority/Apple_App_Attestation_Root_CA.pem
-
-Without that file, register and assertion checks cannot succeed against real devices.
 
 ## Getting started
 
@@ -56,11 +54,11 @@ Staging sets `APP_ATTEST_ENV=development`, so local and simulator clients can ca
 - `GET /openapi.json` is the OpenAPI 3.1 document.
 - `GET /docs` is a [Scalar](https://scalar.com) page that reads it.
 
-Both need HTTP Basic auth. `DOCS_BASIC_AUTH` holds the `user:password` pair; without it both routes return 404. The responses are `no-store` and `noindex`. Set it with `wrangler secret put DOCS_BASIC_AUTH`.
+Both need HTTP Basic auth. `DOCS_BASIC_AUTH` holds the `user:password` pair; without it both routes return 404. The responses are `no-store` and `noindex`. `worker.config.ts` declares it, and the deploy uploads it. Do not set it by hand.
 
 The hostnames are not in this repository.
 
-`src/openapi.ts` lists the routes with their auth schemes and zod schemas, and `openApiDocument` from `@tightlog/worker-utils/request/openapi/openapi` builds the document from it. `test/openapi.test.ts` fails when a path in `src` is missing from that list, so a new route goes there too.
+`src/routes.ts` is the route table. Each route gives its gate, its body spec and its summary, and the Worker builds the OpenAPI document from that table.
 
 Locally: `DOCS_BASIC_AUTH=dev:dev` in `.dev.vars`, `bun dev`, then open `/docs`.
 

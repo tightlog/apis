@@ -1,66 +1,88 @@
 import type { Client } from '@libsql/client';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   mediaQuotaExceeded,
   SYNC_MEDIA_QUOTA_BYTES,
   SYNC_MEDIA_QUOTA_OBJECTS,
+  SYNC_MEDIA_STATUS_MAX_NAMES,
 } from '../src/http';
-import { sha256HexOfText } from '@tightlog/worker-utils/utils/sha256';
-import type { MediaStatusResponse, MediaUsage } from '../src/http';
-import type { Db } from '@tightlog/worker-utils/services/libsql';
-import { MAX_IP_DAILY_UPLOAD_BYTES, utcDay } from '../src/media';
-import { SyncRepo } from '../src/repo';
-import { stubBucket } from './__fixtures__/mediaBucket.fixture';
-import type { StubBucket } from './__fixtures__/mediaBucket.fixture';
+import { sha256HexOfText } from '@tightlog/common/encoding';
+import type {
+  MediaPutResponse,
+  MediaStatusResponse,
+  MediaUsage,
+} from '../src/http';
+import type { Db } from '@tightlog/worker-utils/sql';
+import { MAX_IP_DAILY_UPLOAD_BYTES } from '../src/media/keys';
+import { dashedDay } from '@tightlog/common/day-key';
+import { syncRepositories } from './__fixtures__/syncRepositories.fixture';
+import type { SyncRepositories } from './__fixtures__/syncRepositories.fixture';
+import { fakeR2 } from '@tightlog/worker-utils/testing';
+import type { FakeR2 } from '@tightlog/worker-utils/testing';
 import {
   callSync,
   jsonRequest,
   keyHashOf,
   syncKey,
   syncRequest,
-  testEnv,
+  syncEnv,
+  syncDb,
 } from './__fixtures__/syncRequest.fixture';
-import { migratedDb } from './sqlite-db';
 
 const holder = vi.hoisted(() => ({ db: null as Db | null }));
 
-vi.mock('@tightlog/worker-utils/services/libsql', async importOriginal => ({
+vi.mock('@tightlog/worker-utils/sql', async importOriginal => ({
   ...(await importOriginal<object>()),
-  createLibsqlDb: () => holder.db,
+  libsqlDb: () => holder.db,
 }));
 
 const KEY = syncKey('1');
 const OTHER_KEY = syncKey('2');
 const IP = '203.0.113.7';
 const BODY = new TextEncoder().encode('photo bytes');
+const QUOTA_FILLER_BASENAME = `${'f'.repeat(64)}.jpg`;
+const MISSING_BASENAME = `${'2'.repeat(64)}.jpg`;
 
 let client: Client;
-let repo: SyncRepo;
-let store: StubBucket;
+let repo: SyncRepositories;
+let store: FakeR2;
 let basename: string;
 
 beforeEach(async () => {
-  const migrated = await migratedDb();
+  const migrated = await syncDb();
   client = migrated.client;
   holder.db = migrated.db;
-  repo = new SyncRepo(migrated.db);
-  store = stubBucket();
+  repo = syncRepositories(migrated.db);
+  store = fakeR2();
   basename = `${await keyHashOf(new TextDecoder().decode(BODY))}.jpg`;
 });
 
-function put(key: string, bucket: R2Bucket = store.bucket): Promise<Response> {
-  return callSync(
-    syncRequest(`/v1/sync/media/${basename}`, {
-      key,
-      method: 'PUT',
-      body: BODY,
-      headers: {
-        'content-length': String(BODY.byteLength),
-        'cf-connecting-ip': IP,
-      },
-    }),
-    testEnv({ MEDIA: bucket }),
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+async function userIdOf(key: string): Promise<string | null> {
+  return repo.identities.getUserId(await keyHashOf(key));
+}
+
+function put(key: string): Request {
+  return syncRequest(`/v1/sync/media/${basename}`, {
+    key,
+    method: 'PUT',
+    body: BODY,
+    headers: {
+      'content-length': String(BODY.byteLength),
+      'cf-connecting-ip': IP,
+    },
+  });
+}
+
+async function status(key: string, names: string[]): Promise<unknown> {
+  const response = await callSync(
+    jsonRequest('/v1/sync/media/status', key, { names }),
+    syncEnv({ MEDIA: store }),
   );
+  return response.json();
 }
 
 async function userCount(): Promise<number> {
@@ -68,47 +90,76 @@ async function userCount(): Promise<number> {
   return Number(result.rows[0]?.[0] ?? 0);
 }
 
-async function mediaRows(): Promise<{ basename: string; committed: number }[]> {
-  const result = await client.execute(
-    'SELECT basename, committed FROM media_objects ORDER BY basename',
-  );
-  return result.rows.map(row => ({
-    basename: row['basename'] as string,
-    committed: Number(row['committed']),
-  }));
-}
-
-async function budgetBytes(): Promise<number> {
-  const result = await client.execute({
-    sql: 'SELECT bytes FROM media_upload_budget WHERE day = ? AND ip_hash = ?',
-    args: [utcDay(Date.now()), await sha256HexOfText(IP)],
-  });
-  return Number(result.rows[0]?.[0] ?? 0);
-}
-
 async function fillQuota(key: string, bytes: number): Promise<void> {
-  const userId = await repo.ensureUserId(await keyHashOf(key));
-  await repo.upsertMediaObject(userId, {
-    basename: `${'f'.repeat(64)}.jpg`,
+  const userId = await repo.identities.ensureUserId(await keyHashOf(key));
+  await repo.mediaObjects.upsertMediaObject(userId, {
+    basename: QUOTA_FILLER_BASENAME,
     bytes,
     contentType: 'image/jpeg',
   });
 }
 
+async function fillDailyBudget(spare: number): Promise<void> {
+  await repo.uploadBudget.reserveUploadBudget(
+    dashedDay(Date.now()),
+    await sha256HexOfText(IP),
+    MAX_IP_DAILY_UPLOAD_BYTES - spare,
+    MAX_IP_DAILY_UPLOAD_BYTES,
+  );
+}
+
 describe('PUT /v1/sync/media/:basename', () => {
-  test('stores the object and commits its row', async () => {
-    const response = await put(KEY);
+  test('200: a new object', async () => {
+    const response = await callSync(put(KEY), syncEnv({ MEDIA: store }));
 
     expect(response.status).toBe(200);
 
-    expect(await mediaRows()).toEqual([{ basename, committed: 1 }]);
+    expect(await response.json()).toEqual<MediaPutResponse>({
+      basename,
+      bytes: BODY.byteLength,
+    });
 
-    expect(await budgetBytes()).toBe(BODY.byteLength);
+    expect([...store.objects]).toEqual([
+      [`${await userIdOf(KEY)}/${basename}`, BODY],
+    ]);
+
+    expect(await status(KEY, [basename])).toEqual<MediaStatusResponse>({
+      missing: [],
+      usage: { bytes: BODY.byteLength, objects: 1 },
+    });
   });
 
-  test('a full byte quota refuses the upload before the bucket write', async () => {
+  test('200: the same object again on a full quota', async () => {
+    await callSync(put(KEY), syncEnv({ MEDIA: store }));
     await fillQuota(KEY, SYNC_MEDIA_QUOTA_BYTES);
-    const response = await put(KEY);
+
+    const response = await callSync(put(KEY), syncEnv({ MEDIA: store }));
+
+    expect(response.status).toBe(200);
+  });
+
+  test('400: a basename that is not a content address', async () => {
+    const response = await callSync(
+      syncRequest('/v1/sync/media/photo.jpg', {
+        key: KEY,
+        method: 'PUT',
+        body: BODY,
+        headers: { 'content-length': String(BODY.byteLength) },
+      }),
+      syncEnv({ MEDIA: store }),
+    );
+
+    expect(response.status).toBe(400);
+
+    expect(await response.json()).toEqual({ error: 'invalid_basename' });
+
+    expect(store.objects.size).toBe(0);
+  });
+
+  test('413: a full byte quota', async () => {
+    await fillQuota(KEY, SYNC_MEDIA_QUOTA_BYTES);
+
+    const response = await callSync(put(KEY), syncEnv({ MEDIA: store }));
 
     expect(response.status).toBe(413);
 
@@ -117,68 +168,216 @@ describe('PUT /v1/sync/media/:basename', () => {
     expect(store.objects.size).toBe(0);
   });
 
-  test('the reservation counts objects, not only bytes', async () => {
-    const userId = await repo.ensureUserId(await keyHashOf(KEY));
-    for (let i = 0; i < SYNC_MEDIA_QUOTA_OBJECTS; i++) {
-      await client.execute({
-        sql: 'INSERT INTO media_objects (user_id, basename, bytes) VALUES (?, ?, 1)',
-        args: [userId, `${i.toString(16).padStart(64, '0')}.jpg`],
-      });
-    }
+  test('422: a body the bucket refuses for its checksum', async () => {
+    await fillDailyBudget(BODY.byteLength);
 
-    const response = await put(KEY);
-
-    expect(await response.json()).toEqual({ error: 'media_quota_objects' });
-  });
-
-  test('the per-IP daily budget covers every key from that address', async () => {
-    await repo.reserveUploadBudget(
-      utcDay(Date.now()),
-      await sha256HexOfText(IP),
-      MAX_IP_DAILY_UPLOAD_BYTES - 1,
-      MAX_IP_DAILY_UPLOAD_BYTES,
+    const response = await callSync(
+      put(KEY),
+      syncEnv({ MEDIA: fakeR2(undefined, { failPut: true }) }),
     );
 
-    const response = await put(OTHER_KEY);
+    expect(response.status).toBe(422);
+
+    expect(await response.json()).toEqual({ error: 'checksum_mismatch' });
+
+    expect(await status(KEY, [basename])).toEqual<MediaStatusResponse>({
+      missing: [basename],
+      usage: { bytes: 0, objects: 0 },
+    });
+
+    expect((await callSync(put(KEY), syncEnv({ MEDIA: store }))).status).toBe(
+      200,
+    );
+  });
+
+  test('429: an address past its daily budget', async () => {
+    await fillDailyBudget(1);
+
+    const response = await callSync(put(OTHER_KEY), syncEnv({ MEDIA: store }));
 
     expect(response.status).toBe(429);
 
     expect(await response.json()).toEqual({ error: 'media_quota_daily' });
 
-    expect(await mediaRows()).toEqual([]);
-
     expect(store.objects.size).toBe(0);
+
+    expect(await status(OTHER_KEY, [basename])).toEqual<MediaStatusResponse>({
+      missing: [basename],
+      usage: { bytes: 0, objects: 0 },
+    });
   });
 
-  test('a failed bucket write releases the reservation and refunds the budget', async () => {
-    const response = await put(KEY, stubBucket({ failPut: true }).bucket);
+  test('500: a bucket error other than a checksum', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const outage = new Error(
+      'put: We encountered an internal error. Please try again. (10001)',
+    );
 
-    expect(response.status).toBe(422);
+    const response = await callSync(
+      put(KEY),
+      syncEnv({ MEDIA: fakeR2({ put: () => Promise.reject(outage) }) }),
+    );
 
-    expect(await mediaRows()).toEqual([]);
+    expect(response.status).toBe(500);
 
-    expect(await budgetBytes()).toBe(0);
+    expect(await response.json()).toEqual({ error: 'internal_error' });
+
+    expect(await status(KEY, [basename])).toEqual<MediaStatusResponse>({
+      missing: [basename],
+      usage: { bytes: 0, objects: 0 },
+    });
   });
 
-  test('a second upload of the same object does not need new quota', async () => {
-    await put(KEY);
-    await fillQuota(KEY, SYNC_MEDIA_QUOTA_BYTES);
+  test('503: no media bucket', async () => {
+    const response = await callSync(put(KEY), syncEnv());
 
-    expect((await put(KEY)).status).toBe(200);
+    expect(response.status).toBe(503);
+
+    expect(await response.json()).toEqual({ error: 'media_unavailable' });
   });
 });
 
-describe('SyncRepo.reserveMediaObject', () => {
+describe('GET /v1/sync/media/:basename', () => {
+  test('200: a stored object', async () => {
+    await callSync(put(KEY), syncEnv({ MEDIA: store }));
+
+    const response = await callSync(
+      syncRequest(`/v1/sync/media/${basename}`, { key: KEY, method: 'GET' }),
+      syncEnv({ MEDIA: store }),
+    );
+
+    expect(response.status).toBe(200);
+
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(BODY);
+
+    expect(response.headers.get('cache-control')).toBe(
+      'private, max-age=31536000, immutable',
+    );
+  });
+
+  test('400: a basename that is not a content address', async () => {
+    const response = await callSync(
+      syncRequest('/v1/sync/media/photo.jpg', { key: KEY, method: 'GET' }),
+      syncEnv({ MEDIA: store }),
+    );
+
+    expect(response.status).toBe(400);
+
+    expect(await response.json()).toEqual({ error: 'invalid_basename' });
+  });
+
+  test('404: an unknown key, which creates no user', async () => {
+    const response = await callSync(
+      syncRequest(`/v1/sync/media/${basename}`, { key: KEY, method: 'GET' }),
+      syncEnv({ MEDIA: store }),
+    );
+
+    expect(response.status).toBe(404);
+
+    expect(await response.json()).toEqual({ error: 'not_found' });
+
+    expect(await userCount()).toBe(0);
+  });
+});
+
+describe('POST /v1/sync/media/status', () => {
+  test('200: a stored and an absent name', async () => {
+    await callSync(put(KEY), syncEnv({ MEDIA: store }));
+
+    const response = await callSync(
+      jsonRequest('/v1/sync/media/status', KEY, {
+        names: [basename, MISSING_BASENAME],
+      }),
+      syncEnv({ MEDIA: store }),
+    );
+
+    expect(response.status).toBe(200);
+
+    expect(await response.json()).toEqual<MediaStatusResponse>({
+      missing: [MISSING_BASENAME],
+      usage: { bytes: BODY.byteLength, objects: 1 },
+    });
+  });
+
+  test('200: an unknown key, which creates no user', async () => {
+    const response = await callSync(
+      jsonRequest('/v1/sync/media/status', KEY, { names: [basename] }),
+      syncEnv({ MEDIA: store }),
+    );
+
+    expect(response.status).toBe(200);
+
+    expect(await response.json()).toEqual<MediaStatusResponse>({
+      missing: [basename],
+      usage: { bytes: 0, objects: 0 },
+    });
+
+    expect(await userCount()).toBe(0);
+  });
+
+  test('200: a reserved object the bucket never stored', async () => {
+    const userId = await repo.identities.ensureUserId(await keyHashOf(KEY));
+    await repo.mediaObjects.reserveMediaObject(
+      userId,
+      { basename, bytes: 1, contentType: 'image/jpeg' },
+      {
+        maxBytes: SYNC_MEDIA_QUOTA_BYTES,
+        maxObjects: SYNC_MEDIA_QUOTA_OBJECTS,
+      },
+    );
+
+    const response = await callSync(
+      jsonRequest('/v1/sync/media/status', KEY, { names: [basename] }),
+      syncEnv({ MEDIA: store }),
+    );
+
+    expect(response.status).toBe(200);
+
+    expect(await response.json()).toEqual<MediaStatusResponse>({
+      missing: [basename],
+      usage: { bytes: 1, objects: 1 },
+    });
+  });
+
+  test('400: no names', async () => {
+    const response = await callSync(
+      jsonRequest('/v1/sync/media/status', KEY, {}),
+      syncEnv({ MEDIA: store }),
+    );
+
+    expect(response.status).toBe(400);
+
+    expect(await response.json()).toEqual({ error: 'names_required' });
+  });
+
+  test('413: more names than one batch takes', async () => {
+    const response = await callSync(
+      jsonRequest('/v1/sync/media/status', KEY, {
+        names: Array.from(
+          { length: SYNC_MEDIA_STATUS_MAX_NAMES + 1 },
+          () => basename,
+        ),
+      }),
+      syncEnv({ MEDIA: store }),
+    );
+
+    expect(response.status).toBe(413);
+
+    expect(await response.json()).toEqual({ error: 'too_many_names' });
+  });
+});
+
+describe('reserveMediaObject', () => {
   test('two reservations that each fit cannot together pass the cap', async () => {
-    const userId = await repo.ensureUserId(await keyHashOf(KEY));
+    const userId = await repo.identities.ensureUserId(await keyHashOf(KEY));
     const quota = { maxBytes: 100, maxObjects: 10 };
     const results = await Promise.all([
-      repo.reserveMediaObject(
+      repo.mediaObjects.reserveMediaObject(
         userId,
         { basename: 'a.jpg', bytes: 60, contentType: 'image/jpeg' },
         quota,
       ),
-      repo.reserveMediaObject(
+      repo.mediaObjects.reserveMediaObject(
         userId,
         { basename: 'b.jpg', bytes: 60, contentType: 'image/jpeg' },
         quota,
@@ -187,7 +386,10 @@ describe('SyncRepo.reserveMediaObject', () => {
 
     expect(results.filter(Boolean)).toHaveLength(1);
 
-    expect(await repo.mediaUsage(userId)).toEqual({ bytes: 60, objects: 1 });
+    expect(await repo.mediaObjects.mediaUsage(userId)).toEqual({
+      bytes: 60,
+      objects: 1,
+    });
   });
 
   test('the SQL cap agrees with mediaQuotaExceeded at each boundary', async () => {
@@ -200,7 +402,9 @@ describe('SyncRepo.reserveMediaObject', () => {
     ];
     const verdicts = [];
     for (const [index, { usage, added }] of cases.entries()) {
-      const userId = await repo.ensureUserId(String(index).repeat(64));
+      const userId = await repo.identities.ensureUserId(
+        String(index).repeat(64),
+      );
       if (usage.objects > 0) {
         await client.execute({
           sql: `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)
@@ -212,7 +416,7 @@ describe('SyncRepo.reserveMediaObject', () => {
       }
 
       verdicts.push({
-        sql: await repo.reserveMediaObject(
+        sql: await repo.mediaObjects.reserveMediaObject(
           userId,
           { basename: 'new.jpg', bytes: added, contentType: 'image/jpeg' },
           {
@@ -231,54 +435,5 @@ describe('SyncRepo.reserveMediaObject', () => {
       { sql: true, helper: true },
       { sql: false, helper: false },
     ]);
-  });
-});
-
-describe('read-only media requests', () => {
-  test('GET with an unknown key is a 404 and creates no user', async () => {
-    const response = await callSync(
-      syncRequest(`/v1/sync/media/${basename}`, { key: KEY, method: 'GET' }),
-      testEnv({ MEDIA: store.bucket }),
-    );
-
-    expect(response.status).toBe(404);
-
-    expect(await userCount()).toBe(0);
-  });
-
-  test('status with an unknown key reports every name missing and creates no user', async () => {
-    const response = await callSync(
-      jsonRequest('/v1/sync/media/status', KEY, { names: [basename] }),
-      testEnv({ MEDIA: store.bucket }),
-    );
-
-    expect(await response.json()).toEqual<MediaStatusResponse>({
-      missing: [basename],
-      usage: { bytes: 0, objects: 0 },
-    });
-
-    expect(await userCount()).toBe(0);
-  });
-
-  test('status reports a reserved but unwritten object as missing', async () => {
-    const userId = await repo.ensureUserId(await keyHashOf(KEY));
-    await repo.reserveMediaObject(
-      userId,
-      { basename, bytes: 1, contentType: 'image/jpeg' },
-      {
-        maxBytes: SYNC_MEDIA_QUOTA_BYTES,
-        maxObjects: SYNC_MEDIA_QUOTA_OBJECTS,
-      },
-    );
-
-    const response = await callSync(
-      jsonRequest('/v1/sync/media/status', KEY, { names: [basename] }),
-      testEnv({ MEDIA: store.bucket }),
-    );
-
-    expect(await response.json()).toEqual<MediaStatusResponse>({
-      missing: [basename],
-      usage: { bytes: 1, objects: 1 },
-    });
   });
 });

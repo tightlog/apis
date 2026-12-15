@@ -1,18 +1,20 @@
 import { beforeEach, describe, expect, test } from 'vitest';
-import { PULL_PAGE_SIZE, SyncRepo } from '../src/repo';
+import { PULL_PAGE_SIZE } from '../src/rows/cursor';
+import { syncRepositories } from './__fixtures__/syncRepositories.fixture';
+import type { SyncRepositories } from './__fixtures__/syncRepositories.fixture';
 import { catchRow } from './__fixtures__/catchRow.fixture';
-import { migratedDb } from './sqlite-db';
+import { syncDb } from './__fixtures__/syncRequest.fixture';
 
 const KEY = 'a'.repeat(64);
 
-let repo: SyncRepo;
+let repo: SyncRepositories;
 
 beforeEach(async () => {
-  const { db } = await migratedDb();
-  repo = new SyncRepo(db);
+  const { db } = await syncDb();
+  repo = syncRepositories(db);
 });
 
-describe('SyncRepo.listSince paging', () => {
+describe('listSince paging', () => {
   test('returns everything with a null cursor when under a page', async () => {
     await repo.upsertRows(
       'catches',
@@ -20,7 +22,11 @@ describe('SyncRepo.listSince paging', () => {
       Array.from({ length: 5 }, (_, i) => catchRow(`r${i}`, 100 + i)),
     );
 
-    const { rows, nextSince } = await repo.listSince('catches', KEY, 0);
+    const { rows, nextSince } = await repo.syncRows.listSince(
+      'catches',
+      KEY,
+      0,
+    );
 
     expect(rows.map(row => row['id'])).toEqual(['r0', 'r1', 'r2', 'r3', 'r4']);
 
@@ -34,7 +40,11 @@ describe('SyncRepo.listSince paging', () => {
     ]);
     await repo.upsertRows('catches', 'b'.repeat(64), [catchRow('theirs', 300)]);
 
-    const { rows, nextSince } = await repo.listSince('catches', KEY, 100);
+    const { rows, nextSince } = await repo.syncRows.listSince(
+      'catches',
+      KEY,
+      100,
+    );
 
     expect(rows.map(row => row['id'])).toEqual(['new']);
 
@@ -54,7 +64,7 @@ describe('SyncRepo.listSince paging', () => {
 
     await repo.upsertRows('catches', KEY, rows);
 
-    const { rows: catches, nextSince } = await repo.listSince(
+    const { rows: catches, nextSince } = await repo.syncRows.listSince(
       'catches',
       KEY,
       0,
@@ -72,14 +82,18 @@ describe('SyncRepo.listSince paging', () => {
 
     expect(catches.length).toBe(PULL_PAGE_SIZE - 1 + 3);
 
-    const { rows: rest } = await repo.listSince('catches', KEY, boundaryMs);
+    const { rows: rest } = await repo.syncRows.listSince(
+      'catches',
+      KEY,
+      boundaryMs,
+    );
     expect(rest).toEqual([]);
   });
 
   test('an unknown key sees an empty page', async () => {
     await repo.upsertRows('catches', KEY, [catchRow('c1', 1000)]);
 
-    const { rows, nextSince } = await repo.listSince(
+    const { rows, nextSince } = await repo.syncRows.listSince(
       'catches',
       'b'.repeat(64),
       0,

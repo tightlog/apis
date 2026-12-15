@@ -1,13 +1,14 @@
 import type { Client } from '@libsql/client';
 import { beforeEach, describe, expect, test } from 'vitest';
-import type { Db } from '@tightlog/worker-utils/services/libsql';
+import type { Db } from '@tightlog/worker-utils/sql';
 import type { SyncTableName, SyncTableRow } from '../src/http';
 import { epochMs } from '../src/http';
-import { SyncRepo } from '../src/repo';
-import { sanitizeRow, syncRowFromDb } from '../src/tables';
-import type { SanitizedRow, SyncRowInput } from '../src/tables';
+import { syncRepositories } from './__fixtures__/syncRepositories.fixture';
+import type { SyncRepositories } from './__fixtures__/syncRepositories.fixture';
+import { sanitizeRow, syncRowFromDb } from '../src/rows/tables';
+import type { SanitizedRow, SyncRowInput } from '../src/rows/tables';
 import { catchRow } from './__fixtures__/catchRow.fixture';
-import { migratedDb } from './sqlite-db';
+import { syncDb } from './__fixtures__/syncRequest.fixture';
 
 const KEY = 'a'.repeat(64);
 const OTHER_KEY = 'b'.repeat(64);
@@ -18,7 +19,11 @@ function rowMaker(table: SyncTableName, base: SyncRowInput) {
     updatedAt: number,
     overrides: SyncRowInput = {},
   ): SanitizedRow => {
-    const row = sanitizeRow(table, { id, updatedAt, ...base, ...overrides });
+    const row = sanitizeRow(
+      table,
+      { id, updatedAt, ...base, ...overrides },
+      updatedAt,
+    );
     if (!row) {
       throw new Error(`row ${id} did not sanitize`);
     }
@@ -39,11 +44,11 @@ const spotRow = rowMaker('spots', {
 
 let client: Client;
 let db: Db;
-let repo: SyncRepo;
+let repo: SyncRepositories;
 
 beforeEach(async () => {
-  ({ client, db } = await migratedDb());
-  repo = new SyncRepo(db);
+  ({ client, db } = await syncDb());
+  repo = syncRepositories(db);
 });
 
 async function speciesOf(id: string): Promise<string | null> {
@@ -477,7 +482,7 @@ describe('one identity cannot reach another', () => {
     ]);
 
     expect(await rowCount('catches')).toBe(2);
-    const { rows } = await repo.listSince('catches', KEY, 0);
+    const { rows } = await repo.syncRows.listSince('catches', KEY, 0);
     expect(rows.length).toBe(1);
 
     expect(rows[0]?.['species']).toEqual('Mine');
@@ -525,7 +530,7 @@ describe('catch round trip', () => {
     await repo.upsertRows('catches', KEY, [
       catchRow('c1', 1000, { depthM: 1.8, distanceM: 32 }),
     ]);
-    const { rows } = await repo.listSince('catches', KEY, 0);
+    const { rows } = await repo.syncRows.listSince('catches', KEY, 0);
     expect(rows.map(row => syncRowFromDb('catches', row))).toEqual([
       { ...stored, depthM: 1.8, distanceM: 32 },
     ]);

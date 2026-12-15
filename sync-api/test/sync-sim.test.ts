@@ -5,9 +5,14 @@ import {
   resurrectionVerdict,
   tieLoss,
 } from '../../app/src/core/sync/merge';
-import { SyncRepo } from '../src/repo';
-import { MAX_FUTURE_SKEW_MS, sanitizeRow, syncRowFromDb } from '../src/tables';
-import { migratedDb } from './sqlite-db';
+import { syncRepositories } from './__fixtures__/syncRepositories.fixture';
+import type { SyncRepositories } from './__fixtures__/syncRepositories.fixture';
+import {
+  MAX_FUTURE_SKEW_MS,
+  sanitizeRow,
+  syncRowFromDb,
+} from '../src/rows/tables';
+import { syncDb } from './__fixtures__/syncRequest.fixture';
 
 const KEY = 'c'.repeat(64);
 const T0 = Date.parse('2026-08-19T06:00:00.000Z');
@@ -47,9 +52,9 @@ interface Schedule {
 class SimServer {
   readonly acceptedDeletes = new Map<string, number>();
   nowMs = T0;
-  private readonly repo: SyncRepo;
+  private readonly repo: SyncRepositories;
 
-  constructor(repo: SyncRepo) {
+  constructor(repo: SyncRepositories) {
     this.repo = repo;
   }
 
@@ -101,7 +106,7 @@ class SimServer {
     const rows: SimRow[] = [];
     let cursor = afterSeq;
     for (;;) {
-      const page = await this.repo.listAfter('catches', KEY, cursor);
+      const page = await this.repo.syncRows.listAfter('catches', KEY, cursor);
       rows.push(
         ...page.rows.map(row => project(syncRowFromDb('catches', row))),
       );
@@ -288,8 +293,8 @@ async function quiesce(server: SimServer, devices: Device[]): Promise<void> {
 async function simulate(
   schedule: Schedule,
 ): Promise<{ server: SimServer; devices: Device[]; serverRows: SimRow[] }> {
-  const { db } = await migratedDb();
-  const server = new SimServer(new SyncRepo(db));
+  const { db } = await syncDb();
+  const server = new SimServer(syncRepositories(db));
   const devices = schedule.offsets.map(newDevice);
 
   for (const op of schedule.ops) {

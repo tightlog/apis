@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { SYNC_MEDIA_STATUS_MAX_NAMES } from '../src/http';
-import { mediaStatusBodyLimit } from '../src/validation/media';
+import { mediaStatusBodyLimit } from '../src/media/schema';
 
 describe('status batch sizing', () => {
   test('a full batch of the longest basenames fits its body cap', () => {

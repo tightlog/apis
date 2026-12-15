@@ -1,10 +1,3 @@
-import { defineConfig } from 'vitest/config';
+import { workerVitestConfig } from '@tightlog/worker-utils/vitest';
 
-export default defineConfig({
-  esbuild: {
-    tsconfigRaw: '{}',
-  },
-  test: {
-    include: ['test/**/*.test.ts'],
-  },
-});
+export default workerVitestConfig({ esbuild: { tsconfigRaw: '{}' } });

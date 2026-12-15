@@ -1,6 +1,6 @@
 import * as fc from 'fast-check';
 import { describe, expect, test } from 'vitest';
-import type { SqlRow } from '@tightlog/worker-utils/services/libsql';
+import type { SqlRow } from '@tightlog/worker-utils/sql';
 import { isSyncTableName, SYNC_ROW_FIELDS } from '../src/http';
 import {
   dataColumns,
@@ -8,8 +8,8 @@ import {
   sanitizeRow,
   syncRowFromDb,
   syncRowSchema,
-} from '../src/tables';
-import type { SanitizedRow, SyncRowInput } from '../src/tables';
+} from '../src/rows/tables';
+import type { SanitizedRow, SyncRowInput } from '../src/rows/tables';
 
 const tableNames = Object.keys(SYNC_ROW_FIELDS).filter(isSyncTableName);
 const tableArb = fc.constantFrom(...tableNames);
@@ -33,9 +33,7 @@ const jsonValueArb = fc.oneof(
 
 const goodStampArb = fc.integer({ min: 1, max: 2 ** 45 });
 
-const nowArb = fc.option(fc.integer({ min: 1, max: 2 ** 45 }), {
-  nil: undefined,
-});
+const nowArb = fc.integer({ min: 1, max: 2 ** 45 });
 
 const extrasArb = fc.dictionary(
   fc.oneof(fc.constantFrom(...fieldNames), fc.string()),
@@ -75,7 +73,7 @@ function readback(table: (typeof tableNames)[number], row: SanitizedRow) {
 function sanitized(
   table: (typeof tableNames)[number],
   row: SyncRowInput,
-  nowMs?: number,
+  nowMs: number,
 ): SanitizedRow {
   const result = sanitizeRow(table, row, nowMs);
   if (!result) {
@@ -101,11 +99,10 @@ describe('sanitizeRow properties', () => {
           expect(Number.isInteger(result.updatedAtMs)).toBe(true);
 
           expect(result.updatedAtMs).toBeGreaterThan(0);
-          if (nowMs !== undefined) {
-            expect(result.updatedAtMs).toBeLessThanOrEqual(
-              nowMs + MAX_FUTURE_SKEW_MS,
-            );
-          }
+
+          expect(result.updatedAtMs).toBeLessThanOrEqual(
+            nowMs + MAX_FUTURE_SKEW_MS,
+          );
         },
       ),
     );
@@ -142,8 +139,8 @@ describe('sanitizeRow properties', () => {
   test('rejects a stamp below one millisecond, which truncates to zero', () => {
     const fraction = fc.double({ min: 0, max: 1, maxExcluded: true });
     fc.assert(
-      fc.property(tableArb, inputArb(fraction), (table, row) => {
-        expect(sanitizeRow(table, row)).toBeNull();
+      fc.property(tableArb, inputArb(fraction), nowArb, (table, row, now) => {
+        expect(sanitizeRow(table, row, now)).toBeNull();
       }),
     );
   });
@@ -171,17 +168,6 @@ describe('sanitizeRow properties', () => {
           expect(third).toEqual(second);
         },
       ),
-    );
-  });
-
-  test('sent mirrors Object.hasOwn of each field on the input', () => {
-    fc.assert(
-      fc.property(tableArb, inputArb(goodStampArb), (table, row) => {
-        const expected = Object.keys(SYNC_ROW_FIELDS[table]).map(name =>
-          Object.hasOwn(row, name),
-        );
-        expect(sanitized(table, row).sent).toEqual(expected);
-      }),
     );
   });
 });

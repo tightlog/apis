@@ -1,100 +1,165 @@
 import { describe, expect, test } from 'vitest';
-import { MCP_SECRET_HEADER } from '../src/http';
-import { handler } from '../src/handler';
-import type { McpEnv } from '../src/types';
+import handler from '../src/index';
+import type { Env } from '../src/env';
+import {
+  callWorker,
+  fakeRateLimiter,
+  testEnv,
+} from '@tightlog/worker-utils/testing';
 import { TEST_MCP_SECRET } from './__fixtures__/mcpClient.fixture';
 
-const ctx = {} as ExecutionContext;
-
-const listTools = JSON.stringify({
+const LIST_TOOLS = JSON.stringify({
   jsonrpc: '2.0',
   id: 1,
   method: 'tools/list',
 });
 
-function mcpRequest(headers: Record<string, string> = {}): Request {
-  return new Request('https://mcp.test/mcp', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-      ...headers,
-    },
-    body: listTools,
-  });
+const MCP_HEADERS = {
+  'content-type': 'application/json',
+  accept: 'application/json, text/event-stream',
+};
+
+function env(overrides: Partial<Env> = {}): Env {
+  return testEnv<Env>({ MCP_SECRET: TEST_MCP_SECRET, ...overrides });
 }
 
-function limiter(allowed: number): { limiter: RateLimit; keys: string[] } {
-  const keys: string[] = [];
-  return {
-    keys,
-    limiter: {
-      limit: ({ key }) => {
-        keys.push(key);
-        return Promise.resolve({ success: keys.length <= allowed });
-      },
-    },
-  };
-}
+describe('POST /mcp', () => {
+  test('200: the rate limit is keyed on the one caller', async () => {
+    const limiter = fakeRateLimiter();
 
-function env(overrides: Partial<McpEnv> = {}): McpEnv {
-  return {
-    SENTRY_ENVIRONMENT: 'test',
-    MCP_SECRET: TEST_MCP_SECRET,
-    ...overrides,
-  };
-}
+    const response = await callWorker(
+      handler,
+      new Request('https://mcp.test/mcp', {
+        method: 'POST',
+        headers: { ...MCP_HEADERS, 'x-mcp-secret': TEST_MCP_SECRET },
+        body: LIST_TOOLS,
+      }),
+      env({ MCP_RATE_LIMITER: limiter }),
+    );
 
-const noSecret: McpEnv = { SENTRY_ENVIRONMENT: 'test' };
+    expect(response.status).toBe(200);
 
-async function status(request: Request, workerEnv: McpEnv): Promise<number> {
-  return (await handler.fetch(request, workerEnv, ctx)).status;
-}
-
-describe('access to /mcp', () => {
-  test('a request without the shared secret is refused', async () => {
-    expect(await status(mcpRequest(), env())).toBe(401);
+    expect(limiter.keys).toEqual(['mcp']);
   });
 
-  test('a request with the wrong secret is refused', async () => {
-    expect(
-      await status(mcpRequest({ [MCP_SECRET_HEADER]: 'guess' }), env()),
-    ).toBe(401);
+  test('401: no secret', async () => {
+    const response = await callWorker(
+      handler,
+      new Request('https://mcp.test/mcp', {
+        method: 'POST',
+        headers: MCP_HEADERS,
+        body: LIST_TOOLS,
+      }),
+      env(),
+    );
+
+    expect(response.status).toBe(401);
+
+    expect(await response.json()).toEqual({ error: 'unauthorized' });
   });
 
-  test('a Worker with no secret set refuses every request', async () => {
-    expect(
-      await status(
-        mcpRequest({ [MCP_SECRET_HEADER]: TEST_MCP_SECRET }),
-        noSecret,
-      ),
-    ).toBe(401);
+  test('401: a wrong secret', async () => {
+    const limiter = fakeRateLimiter();
+
+    const response = await callWorker(
+      handler,
+      new Request('https://mcp.test/mcp', {
+        method: 'POST',
+        headers: { ...MCP_HEADERS, 'x-mcp-secret': 'guess' },
+        body: LIST_TOOLS,
+      }),
+      env({ MCP_RATE_LIMITER: limiter }),
+    );
+
+    expect(response.status).toBe(401);
+
+    expect(limiter.keys).toEqual([]);
   });
 
-  test('the rate limit stops a loop of calls after the limit', async () => {
-    const { limiter: MCP_RATE_LIMITER, keys } = limiter(2);
-    const workerEnv = env({ MCP_RATE_LIMITER });
-    const results: number[] = [];
-    for (let call = 0; call < 3; call += 1) {
-      results.push(
-        await status(
-          mcpRequest({ [MCP_SECRET_HEADER]: TEST_MCP_SECRET }),
-          workerEnv,
-        ),
-      );
-    }
+  test('429: a caller over the rate limit', async () => {
+    const response = await callWorker(
+      handler,
+      new Request('https://mcp.test/mcp', {
+        method: 'POST',
+        headers: { ...MCP_HEADERS, 'x-mcp-secret': TEST_MCP_SECRET },
+        body: LIST_TOOLS,
+      }),
+      env({ MCP_RATE_LIMITER: fakeRateLimiter({ allow: false }) }),
+    );
 
-    expect({ results, keys: keys.length }).toEqual({
-      results: [200, 200, 429],
-      keys: 3,
-    });
+    expect(response.status).toBe(429);
+
+    expect(await response.json()).toEqual({ error: 'rate_limited' });
   });
+});
 
-  test('a refused secret does not use the rate limit', async () => {
-    const { limiter: MCP_RATE_LIMITER, keys } = limiter(1);
+describe('POST /mcp, without MCP_SECRET', () => {
+  test('401: the secret the caller sends', async () => {
+    const response = await callWorker(
+      handler,
+      new Request('https://mcp.test/mcp', {
+        method: 'POST',
+        headers: { ...MCP_HEADERS, 'x-mcp-secret': TEST_MCP_SECRET },
+        body: LIST_TOOLS,
+      }),
+      testEnv<Env>(),
+    );
 
-    await status(mcpRequest(), env({ MCP_RATE_LIMITER }));
+    expect(response.status).toBe(401);
+  });
+});
 
-    expect(keys).toEqual([]);
+describe('GET /mcp', () => {
+  test('200: an event stream', async () => {
+    const response = await callWorker(
+      handler,
+      new Request('https://mcp.test/mcp', {
+        method: 'GET',
+        headers: {
+          accept: 'text/event-stream',
+          'x-mcp-secret': TEST_MCP_SECRET,
+        },
+      }),
+      env(),
+    );
+    await response.body?.cancel();
+
+    expect(response.status).toBe(200);
+
+    expect(response.headers.get('content-type')).toEqual('text/event-stream');
+  });
+});
+
+describe('DELETE /mcp', () => {
+  test('200: a stateless server has no session to end', async () => {
+    const response = await callWorker(
+      handler,
+      new Request('https://mcp.test/mcp', {
+        method: 'DELETE',
+        headers: { 'x-mcp-secret': TEST_MCP_SECRET },
+      }),
+      env(),
+    );
+
+    expect(response.status).toBe(200);
+
+    expect(await response.text()).toEqual('');
+  });
+});
+
+describe('PUT /mcp', () => {
+  test('404: a method the API does not serve', async () => {
+    const response = await callWorker(
+      handler,
+      new Request('https://mcp.test/mcp', {
+        method: 'PUT',
+        headers: { 'x-mcp-secret': TEST_MCP_SECRET },
+      }),
+      env(),
+    );
+
+    expect(response.status).toBe(404);
+
+    expect(await response.json()).toEqual({ error: 'not_found' });
   });
 });

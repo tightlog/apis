@@ -1,7 +1,4 @@
-import { withWorkerSentry } from '@tightlog/worker-utils/worker/define';
-import { handler } from './handler';
-import type { McpEnv } from './types';
+import { serveWorker } from '@tightlog/worker-utils/worker';
+import mcp from './routes';
 
-export default withWorkerSentry<McpEnv, typeof handler>(handler, {
-  deniedHeaders: [],
-});
+export default serveWorker(mcp);

@@ -1,32 +1,29 @@
 import { beforeEach, describe, expect, test } from 'vitest';
-import type { Db } from '@tightlog/worker-utils/services/libsql';
-import { SYNC_ROW_FIELDS, digestOf } from '../src/http';
-import { SyncRepo } from '../src/repo';
+import type { Db } from '@tightlog/worker-utils/sql';
+import { SYNC_TABLE_NAMES, digestOf } from '../src/http';
+import { syncRepositories } from './__fixtures__/syncRepositories.fixture';
+import type { SyncRepositories } from './__fixtures__/syncRepositories.fixture';
 import { catchRow } from './__fixtures__/catchRow.fixture';
-import { migratedDb } from './sqlite-db';
+import { syncDb } from './__fixtures__/syncRequest.fixture';
 
 const KEY = 'a'.repeat(64);
 const OTHER_KEY = 'b'.repeat(64);
 
 let db: Db;
-let repo: SyncRepo;
+let repo: SyncRepositories;
 
 beforeEach(async () => {
-  ({ db } = await migratedDb());
-  repo = new SyncRepo(db);
+  ({ db } = await syncDb());
+  repo = syncRepositories(db);
 });
 
 describe('tableDigests', () => {
   test('an unknown key digests to zeros for every table', async () => {
-    const digests = await repo.tableDigests(KEY);
-
-    expect(Object.keys(digests).sort()).toEqual(
-      Object.keys(SYNC_ROW_FIELDS).sort(),
+    expect(await repo.syncRows.tableDigests(KEY)).toEqual(
+      Object.fromEntries(
+        SYNC_TABLE_NAMES.map(table => [table, { count: 0, hash: 0 }]),
+      ),
     );
-
-    for (const digest of Object.values(digests)) {
-      expect(digest).toEqual({ count: 0, hash: 0 });
-    }
   });
 
   test('the sql digest equals digestOf over the same real-size stamps', async () => {
@@ -37,7 +34,7 @@ describe('tableDigests', () => {
       stamps.map((stamp, index) => catchRow(`c${index}`, stamp)),
     );
 
-    const digests = await repo.tableDigests(KEY);
+    const digests = await repo.syncRows.tableDigests(KEY);
 
     expect(digests.catches).toEqual(digestOf(stamps));
 
@@ -52,7 +49,7 @@ describe('tableDigests', () => {
       catchRow('c1', 2000, { deletedAt: '2026-08-19T06:00:00.000Z' }),
     ]);
 
-    const digests = await repo.tableDigests(KEY);
+    const digests = await repo.syncRows.tableDigests(KEY);
 
     expect(digests.catches).toEqual({ count: 0, hash: 0 });
   });
@@ -61,7 +58,7 @@ describe('tableDigests', () => {
     await repo.upsertRows('catches', KEY, [catchRow('c1', 1000)]);
     await repo.upsertRows('catches', OTHER_KEY, [catchRow('c2', 9000)]);
 
-    const digests = await repo.tableDigests(KEY);
+    const digests = await repo.syncRows.tableDigests(KEY);
 
     expect(digests.catches).toEqual({ count: 1, hash: 1000 });
   });

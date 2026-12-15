@@ -20,10 +20,7 @@
     "@clerk/backend": "3.15.0",
     "@libsql/client": "0.15.15",
     "@sentry/cloudflare": "10.67.0",
-    "@tightlog/common": "file:./vendor/common",
-    "@tightlog/worker-utils": "file:./vendor/worker-utils",
-    "zod": "4.6.7",
-    "@tightlog/app-attest": "file:./vendor/app-attest"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20260801.1",
@@ -33,11 +30,6 @@
     "fast-check": "4.11.0",
     "typescript": "7.0.2",
     "vitest": "4.1.10",
-    "wrangler": "4.165.0",
-    "@nkzw/oxlint-config": "2.0.1",
-    "@oxlint/plugins": "1.86.0",
-    "oxfmt": "0.71.0",
-    "oxlint": "1.86.0",
-    "oxlint-tsgolint": "7.0.2003"
+    "wrangler": "4.165.0"
   }
 }

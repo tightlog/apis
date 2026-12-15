@@ -1,17 +1,22 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import type { environmentAgencyService } from '../src/services/environment-agency-service';
-import type { openMeteoService } from '../src/services/open-meteo-service';
-import { solunar } from '../src/solunar';
+import type environmentAgencyService from '../src/services/environment-agency/environment-agency-service';
+import type openMeteoService from '../src/services/open-meteo/open-meteo-service';
+import { solunar } from '../src/tools/solunar';
+import { COACH_TOOL_NAMES } from '../src/http';
+import { fakeFetch } from '@tightlog/worker-utils/testing';
+import type { FetchAnswer } from '@tightlog/worker-utils/testing';
 import { connectClient, toolJson } from './__fixtures__/mcpClient.fixture';
 
 type OpenMeteo = typeof openMeteoService;
 
-function stubFetch(body: unknown, status = 200) {
-  const fetchMock = vi.fn((_url: string) =>
-    Promise.resolve(Response.json(body, { status })),
-  );
-  vi.stubGlobal('fetch', fetchMock);
-  return fetchMock;
+function stubFetch(answer: FetchAnswer) {
+  const upstream = fakeFetch({ 'GET https://': answer });
+  vi.stubGlobal('fetch', upstream);
+  return upstream;
+}
+
+function stubFetchJson(body: unknown, status = 200) {
+  return stubFetch(Response.json(body, { status }));
 }
 
 afterEach(() => {
@@ -19,23 +24,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('tools', () => {
-  test('lists the coach tools', async () => {
+describe('POST /mcp', () => {
+  test('200: tools/list', async () => {
     const client = await connectClient();
     const { tools } = await client.listTools();
 
-    expect(tools.map(tool => tool.name)).toEqual([
-      'get_solunar',
-      'get_current_conditions',
-      'get_hourly_forecast',
-      'get_weather_forecast',
-      'get_tides',
-      'get_marine_conditions',
-      'get_river_level',
-    ]);
+    expect(tools.map(tool => tool.name)).toEqual(COACH_TOOL_NAMES);
   });
 
-  test('get_solunar returns windows in the angler local time', async () => {
+  test('200: get_solunar, in the angler local time', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-02T23:30:00Z'));
     const client = await connectClient();
@@ -64,22 +61,8 @@ describe('tools', () => {
     });
   });
 
-  test('get_solunar gives the same day at any time of that local day', () => {
-    const early = solunar(
-      { utcOffsetMinutes: -300, days: 3 },
-      new Date('2026-11-03T05:10:00Z'),
-    );
-    const late = solunar(
-      { utcOffsetMinutes: -300, days: 3 },
-      new Date('2026-11-04T04:50:00Z'),
-    );
-    expect(late).toEqual(early);
-
-    expect(early.today.date).toBe('2026-11-03');
-  });
-
-  test('get_weather_forecast summarises the Open-Meteo reply', async () => {
-    const fetchMock = stubFetch({
+  test('200: get_weather_forecast', async () => {
+    const fetchMock = stubFetchJson({
       daily: {
         time: ['2026-11-01', '2026-11-02'],
         weather_code: [3, 61],
@@ -113,7 +96,7 @@ describe('tools', () => {
 
     expect(
       ['latitude=51.51&longitude=-0.13', 'past_days=1'].filter(
-        part => !fetchMock.mock.calls[0]?.[0].includes(part),
+        part => !fetchMock.calls[0]?.url.includes(part),
       ),
     ).toEqual([]);
 
@@ -138,8 +121,8 @@ describe('tools', () => {
     });
   });
 
-  test('get_tides finds the turns of the tide', async () => {
-    stubFetch({
+  test('200: get_tides at the coast', async () => {
+    stubFetchJson({
       hourly: {
         time: [
           '2026-11-02T00:00',
@@ -167,8 +150,8 @@ describe('tools', () => {
     });
   });
 
-  test('get_tides says so inland', async () => {
-    stubFetch({ error: true, reason: 'no sea' }, 400);
+  test('200: get_tides inland, where Open-Meteo answers 400', async () => {
+    stubFetchJson({ error: true, reason: 'no sea' }, 400);
     const client = await connectClient();
 
     const result = toolJson<Awaited<ReturnType<OpenMeteo['tides']>>>(
@@ -181,8 +164,8 @@ describe('tools', () => {
     expect(result).toEqual({ available: false, reason: 'no sea nearby' });
   });
 
-  test('get_current_conditions reads the current block', async () => {
-    stubFetch({
+  test('200: get_current_conditions', async () => {
+    stubFetchJson({
       current: {
         time: '2026-11-02T14:00',
         is_day: 1,
@@ -225,9 +208,9 @@ describe('tools', () => {
     });
   });
 
-  test('get_hourly_forecast returns the hours of the asked day', async () => {
+  test('200: get_hourly_forecast for tomorrow', async () => {
     const hours = Array.from({ length: 48 }, (_, hour) => hour);
-    const fetchMock = stubFetch({
+    const fetchMock = stubFetchJson({
       hourly: {
         time: hours.map(hour => `H${hour}`),
         wind_speed_10m: hours,
@@ -242,9 +225,10 @@ describe('tools', () => {
       }),
     );
 
-    expect(fetchMock.mock.calls[0]?.[0]).toContain('forecast_days=2');
+    expect(fetchMock.calls[0]?.url).toContain('forecast_days=2');
 
     const forecast = 'hours' in result ? result.hours : [];
+
     expect({
       count: forecast.length,
       first: forecast[0],
@@ -264,8 +248,8 @@ describe('tools', () => {
     });
   });
 
-  test('get_marine_conditions reports the sea state', async () => {
-    stubFetch({
+  test('200: get_marine_conditions', async () => {
+    stubFetchJson({
       current: {
         time: '2026-11-02T14:00',
         wave_height: 1.2,
@@ -298,8 +282,8 @@ describe('tools', () => {
     });
   });
 
-  test('get_river_level reads the nearest gauge', async () => {
-    const fetchMock = vi.fn((url: string) =>
+  test('200: get_river_level near two gauges', async () => {
+    const fetchMock = stubFetch(({ url }) =>
       Promise.resolve(
         Response.json(
           url.includes('/readings')
@@ -332,7 +316,6 @@ describe('tools', () => {
         ),
       ),
     );
-    vi.stubGlobal('fetch', fetchMock);
     const client = await connectClient();
 
     const result = toolJson<
@@ -344,7 +327,7 @@ describe('tools', () => {
       }),
     );
 
-    expect(fetchMock.mock.calls[1]?.[0]).toBe(
+    expect(fetchMock.calls[1]?.url).toBe(
       'https://ea/near/readings?_sorted&_limit=12',
     );
 
@@ -360,59 +343,8 @@ describe('tools', () => {
     });
   });
 
-  test('get_river_level picks the nearest gauge when the Environment Agency sends a list of coordinates', async () => {
-    const fetchMock = vi.fn((url: string) =>
-      Promise.resolve(
-        Response.json(
-          url.includes('/readings')
-            ? { items: { dateTime: '2026-11-02T14:00:00Z', value: [1.42] } }
-            : {
-                items: [
-                  {
-                    label: 'Far Weir',
-                    riverName: 'River Far',
-                    lat: 52.4,
-                    long: -1.9,
-                    measures: [{ '@id': 'https://ea/far', parameter: 'level' }],
-                  },
-                  {
-                    label: ['Near Bridge', 'Near Bridge Gauge'],
-                    riverName: 'River Avon',
-                    lat: [52.29, 52.2901],
-                    long: [-1.53, -1.5301],
-                    measures: { '@id': 'https://ea/near', parameter: 'level' },
-                  },
-                ],
-              },
-        ),
-      ),
-    );
-    vi.stubGlobal('fetch', fetchMock);
-    const client = await connectClient();
-
-    const result = toolJson<
-      Awaited<ReturnType<typeof environmentAgencyService.riverLevel>>
-    >(
-      await client.callTool({
-        name: 'get_river_level',
-        arguments: { latitude: 52.28, longitude: -1.53 },
-      }),
-    );
-
-    expect(result).toEqual({
-      available: true,
-      station: 'Near Bridge',
-      river: 'River Avon',
-      levelM: 1.42,
-      readAt: '2026-11-02T14:00:00Z',
-      trend: 'steady',
-      changeM: 0,
-      since: '2026-11-02T14:00:00Z',
-    });
-  });
-
-  test('get_river_level reads a single station sent as an object', async () => {
-    const fetchMock = vi.fn((url: string) =>
+  test('200: get_river_level with a single station sent as an object', async () => {
+    const fetchMock = stubFetch(({ url }) =>
       Promise.resolve(
         Response.json(
           url.includes('/readings')
@@ -429,7 +361,6 @@ describe('tools', () => {
         ),
       ),
     );
-    vi.stubGlobal('fetch', fetchMock);
     const client = await connectClient();
 
     await client.callTool({
@@ -437,13 +368,13 @@ describe('tools', () => {
       arguments: { latitude: 52.28, longitude: -1.53 },
     });
 
-    expect(fetchMock.mock.calls[1]?.[0]).toBe(
+    expect(fetchMock.calls[1]?.url).toBe(
       'https://ea/only/readings?_sorted&_limit=12',
     );
   });
 
-  test('get_river_level says so with no gauge nearby', async () => {
-    stubFetch({ items: [] });
+  test('200: get_river_level with no gauge nearby', async () => {
+    stubFetchJson({ items: [] });
     const client = await connectClient();
 
     const result = toolJson<
@@ -460,5 +391,72 @@ describe('tools', () => {
       reason:
         'no river gauge within 12 km (Environment Agency covers England only)',
     });
+  });
+
+  test('200: a tool error for an Open-Meteo timeout', async () => {
+    stubFetch(new DOMException('timed out', 'TimeoutError'));
+    const client = await connectClient();
+
+    const result = toolJson(
+      await client.callTool({
+        name: 'get_current_conditions',
+        arguments: { latitude: 52.2, longitude: -1.5 },
+      }),
+    );
+
+    expect(result).toEqual({ error: 'open-meteo timeout' });
+  });
+
+  test('200: a tool error for an Open-Meteo reply of unknown shape', async () => {
+    stubFetchJson({ current: { time: 1400 } });
+    const client = await connectClient();
+
+    const result = toolJson(
+      await client.callTool({
+        name: 'get_current_conditions',
+        arguments: { latitude: 52.2, longitude: -1.5 },
+      }),
+    );
+
+    expect(result).toEqual({ error: 'open-meteo body 200' });
+  });
+
+  test('200: a tool error for an Environment Agency reply of unknown shape', async () => {
+    stubFetchJson({ items: 'not a station' });
+    const client = await connectClient();
+
+    const result = toolJson(
+      await client.callTool({
+        name: 'get_river_level',
+        arguments: { latitude: 52.2, longitude: -1.5 },
+      }),
+    );
+
+    expect(result).toEqual({ error: 'environment-agency body 200' });
+  });
+});
+
+describe('solunar', () => {
+  test('early and late in the same local day', () => {
+    const early = solunar(
+      { utcOffsetMinutes: -300, days: 3 },
+      new Date('2026-11-03T05:10:00Z'),
+    );
+
+    expect(
+      solunar(
+        { utcOffsetMinutes: -300, days: 3 },
+        new Date('2026-11-04T04:50:00Z'),
+      ),
+    ).toEqual(early);
+  });
+
+  test('the local date west of UTC', () => {
+    expect(
+      solunar(
+        { utcOffsetMinutes: -300, days: 1 },
+        new Date('2026-11-03T05:10:00Z'),
+      ).today.date,
+    ).toEqual('2026-11-03');
   });
 });

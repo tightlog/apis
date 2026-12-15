@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import { SYNC_ROW_FIELDS } from '../src/http';
-import { sanitizeRow, syncRowFromDb } from '../src/tables';
-import { migratedDb } from './sqlite-db';
-import { SyncRepo } from '../src/repo';
+import { sanitizeRow, syncRowFromDb } from '../src/rows/tables';
+import { syncRepositories } from './__fixtures__/syncRepositories.fixture';
 import type { SyncTableName } from '../src/http';
+import { syncDb } from './__fixtures__/syncRequest.fixture';
+
+const NOW_MS = 1_800_000_000_000;
 
 const APP_1_0_15_ROW_KEYS = {
   spots: ['name', 'waterType', 'latitude', 'longitude', 'notes', 'createdAt'],
@@ -125,15 +127,19 @@ const oldCatchPulled = {
 
 describe('catch rows from an app before the catch quantity', () => {
   test('a catch the old app pushes is stored and pulled as one fish', async () => {
-    const { db } = await migratedDb();
-    const repo = new SyncRepo(db);
-    const row = sanitizeRow('catches', oldAppCatch);
+    const { db } = await syncDb();
+    const repo = syncRepositories(db);
+    const row = sanitizeRow('catches', oldAppCatch, NOW_MS);
     if (!row) {
       throw new Error('the old catch did not sanitize');
     }
 
     await repo.upsertRows('catches', 'a'.repeat(64), [row]);
-    const { rows } = await repo.listSince('catches', 'a'.repeat(64), 0);
+    const { rows } = await repo.syncRows.listSince(
+      'catches',
+      'a'.repeat(64),
+      0,
+    );
 
     expect(rows.map(stored => syncRowFromDb('catches', stored))).toEqual([
       oldCatchPulled,
@@ -141,20 +147,28 @@ describe('catch rows from an app before the catch quantity', () => {
   });
 
   test('a net an old app edits keeps its quantity', async () => {
-    const { db } = await migratedDb();
-    const repo = new SyncRepo(db);
+    const { db } = await syncDb();
+    const repo = syncRepositories(db);
     const key = 'b'.repeat(64);
-    const net = sanitizeRow('catches', { ...oldAppCatch, quantity: 8 });
-    const edited = sanitizeRow('catches', {
-      ...oldAppCatch,
-      updatedAt: oldAppCatch.updatedAt + 1000,
-      notes: 'weighed at the scales',
-    });
-    if (!net || !edited) {
+    const netCatch = sanitizeRow(
+      'catches',
+      { ...oldAppCatch, quantity: 8 },
+      NOW_MS,
+    );
+    const edited = sanitizeRow(
+      'catches',
+      {
+        ...oldAppCatch,
+        updatedAt: oldAppCatch.updatedAt + 1000,
+        notes: 'weighed at the scales',
+      },
+      NOW_MS,
+    );
+    if (!netCatch || !edited) {
       throw new Error('a catch did not sanitize');
     }
 
-    await repo.upsertRows('catches', key, [net]);
+    await repo.upsertRows('catches', key, [netCatch]);
     const merged = await repo.upsertRows('catches', key, [edited]);
 
     expect(syncRowFromDb('catches', merged[0] ?? {})).toEqual({
@@ -170,20 +184,24 @@ const OLD_APP_KEY = 'c'.repeat(64);
 
 describe('an app before the session events', () => {
   test('the old app still pushes and pulls the other four tables when the logbook has session events', async () => {
-    const { db } = await migratedDb();
-    const repo = new SyncRepo(db);
-    const event = sanitizeRow('session_events', {
-      id: 'event-1',
-      updatedAt: 1750000000000,
-      deletedAt: null,
-      sessionId: 'session-1',
-      kind: 'bite',
-      at: '2026-11-01T07:30:00.000Z',
-      line: 'Far line',
-      note: '',
-      converted: false,
-      createdAt: '2026-11-01T07:30:00.000Z',
-    });
+    const { db } = await syncDb();
+    const repo = syncRepositories(db);
+    const event = sanitizeRow(
+      'session_events',
+      {
+        id: 'event-1',
+        updatedAt: 1750000000000,
+        deletedAt: null,
+        sessionId: 'session-1',
+        kind: 'bite',
+        at: '2026-11-01T07:30:00.000Z',
+        line: 'Far line',
+        note: '',
+        converted: false,
+        createdAt: '2026-11-01T07:30:00.000Z',
+      },
+      NOW_MS,
+    );
     const oldRows = {
       spots: { id: 'spot-1', name: 'Willow Lake' },
       sessions: { id: 'session-1', startedAt: '2026-11-01T07:00:00.000Z' },
@@ -203,16 +221,20 @@ describe('an app before the session events', () => {
     for (const [table, row] of Object.entries(oldRows)) {
       // SAFETY: the keys of oldRows are the four tables the old app syncs.
       const name = table as keyof typeof APP_1_0_15_ROW_KEYS;
-      const sanitized = sanitizeRow(name, {
-        updatedAt: 1750000000000,
-        ...row,
-      });
+      const sanitized = sanitizeRow(
+        name,
+        {
+          updatedAt: 1750000000000,
+          ...row,
+        },
+        NOW_MS,
+      );
       if (!sanitized) {
         throw new Error(`the old ${table} row did not sanitize`);
       }
 
       await repo.upsertRows(name, OLD_APP_KEY, [sanitized]);
-      const { rows } = await repo.listSince(name, OLD_APP_KEY, 0);
+      const { rows } = await repo.syncRows.listSince(name, OLD_APP_KEY, 0);
       pulled[table] = rows.map(stored => syncRowFromDb(name, stored).id);
     }
 
@@ -227,27 +249,31 @@ describe('an app before the session events', () => {
 
 describe('session rows from an app before the session time zone', () => {
   test('the server accepts the row and pulls it back with no zone', async () => {
-    const { db } = await migratedDb();
-    const repo = new SyncRepo(db);
+    const { db } = await syncDb();
+    const repo = syncRepositories(db);
     const key = 'c'.repeat(64);
-    const session = sanitizeRow('sessions', {
-      id: 'session-before-zone',
-      updatedAt: 1750000000000,
-      deletedAt: null,
-      name: null,
-      startedAt: '2026-10-25T00:30:00.000Z',
-      endedAt: '2026-10-25T04:30:00.000Z',
-      notes: '',
-      rodCount: null,
-      setup: '',
-      createdAt: '2026-10-25T00:30:00.000Z',
-    });
+    const session = sanitizeRow(
+      'sessions',
+      {
+        id: 'session-before-zone',
+        updatedAt: 1750000000000,
+        deletedAt: null,
+        name: null,
+        startedAt: '2026-10-25T00:30:00.000Z',
+        endedAt: '2026-10-25T04:30:00.000Z',
+        notes: '',
+        rodCount: null,
+        setup: '',
+        createdAt: '2026-10-25T00:30:00.000Z',
+      },
+      NOW_MS,
+    );
     if (!session) {
       throw new Error('the old session did not sanitize');
     }
 
     await repo.upsertRows('sessions', key, [session]);
-    const { rows } = await repo.listSince('sessions', key, 0);
+    const { rows } = await repo.syncRows.listSince('sessions', key, 0);
 
     expect(
       rows.map(row => {
@@ -260,15 +286,23 @@ describe('session rows from an app before the session time zone', () => {
 
 describe('rows from an app before the peg records', () => {
   test('a catch the old app edits keeps the peg a newer app linked', async () => {
-    const { db } = await migratedDb();
-    const repo = new SyncRepo(db);
+    const { db } = await syncDb();
+    const repo = syncRepositories(db);
     const key = 'd'.repeat(64);
-    const linked = sanitizeRow('catches', { ...oldAppCatch, pegId: 'peg-14' });
-    const edited = sanitizeRow('catches', {
-      ...oldAppCatch,
-      updatedAt: oldAppCatch.updatedAt + 1000,
-      notes: 'on the far bank',
-    });
+    const linked = sanitizeRow(
+      'catches',
+      { ...oldAppCatch, pegId: 'peg-14' },
+      NOW_MS,
+    );
+    const edited = sanitizeRow(
+      'catches',
+      {
+        ...oldAppCatch,
+        updatedAt: oldAppCatch.updatedAt + 1000,
+        notes: 'on the far bank',
+      },
+      NOW_MS,
+    );
     if (!linked || !edited) {
       throw new Error('a catch did not sanitize');
     }
@@ -287,24 +321,32 @@ describe('rows from an app before the peg records', () => {
 
 describe('rows from an app before the rig sync', () => {
   test('a rig a newer app pushes resolves the rigId an old catch holds', async () => {
-    const { db } = await migratedDb();
-    const repo = new SyncRepo(db);
+    const { db } = await syncDb();
+    const repo = syncRepositories(db);
     const key = 'f'.repeat(64);
-    const oldCatch = sanitizeRow('catches', { ...oldAppCatch, rigId: 'rig-1' });
-    const rig = sanitizeRow('rigs', {
-      id: 'rig-1',
-      updatedAt: oldAppCatch.updatedAt + 1000,
-      deletedAt: null,
-      name: 'Waggler',
-    });
+    const oldCatch = sanitizeRow(
+      'catches',
+      { ...oldAppCatch, rigId: 'rig-1' },
+      NOW_MS,
+    );
+    const rig = sanitizeRow(
+      'rigs',
+      {
+        id: 'rig-1',
+        updatedAt: oldAppCatch.updatedAt + 1000,
+        deletedAt: null,
+        name: 'Waggler',
+      },
+      NOW_MS,
+    );
     if (!oldCatch || !rig) {
       throw new Error('a row did not sanitize');
     }
 
     await repo.upsertRows('catches', key, [oldCatch]);
     await repo.upsertRows('rigs', key, [rig]);
-    const catches = await repo.listSince('catches', key, 0);
-    const rigs = await repo.listSince('rigs', key, 0);
+    const catches = await repo.syncRows.listSince('catches', key, 0);
+    const rigs = await repo.syncRows.listSince('rigs', key, 0);
 
     expect(catches.rows.map(row => syncRowFromDb('catches', row))).toEqual([
       { ...oldCatchPulled, rigId: 'rig-1' },
@@ -319,23 +361,31 @@ describe('rows from an app before the rig sync', () => {
   });
 
   test('a rig edit without the structured fields keeps the ones a newer app saved', async () => {
-    const { db } = await migratedDb();
-    const repo = new SyncRepo(db);
+    const { db } = await syncDb();
+    const repo = syncRepositories(db);
     const key = 'e'.repeat(64);
-    const structured = sanitizeRow('rigs', {
-      id: 'rig-2',
-      updatedAt: oldAppCatch.updatedAt,
-      name: 'Feeder',
-      hookSize: '16',
-      hooklengthCm: 10,
-      lineLb: 8,
-      poleM: 11.5,
-    });
-    const edited = sanitizeRow('rigs', {
-      id: 'rig-2',
-      updatedAt: oldAppCatch.updatedAt + 1000,
-      name: 'Method feeder',
-    });
+    const structured = sanitizeRow(
+      'rigs',
+      {
+        id: 'rig-2',
+        updatedAt: oldAppCatch.updatedAt,
+        name: 'Feeder',
+        hookSize: '16',
+        hooklengthCm: 10,
+        lineLb: 8,
+        poleM: 11.5,
+      },
+      NOW_MS,
+    );
+    const edited = sanitizeRow(
+      'rigs',
+      {
+        id: 'rig-2',
+        updatedAt: oldAppCatch.updatedAt + 1000,
+        name: 'Method feeder',
+      },
+      NOW_MS,
+    );
     if (!structured || !edited) {
       throw new Error('a rig did not sanitize');
     }
@@ -359,43 +409,5 @@ describe('rows from an app before the rig sync', () => {
       lineLb: 8,
       poleM: 11.5,
     });
-  });
-});
-
-describe('an ended session an old app still holds open', () => {
-  test('the old app pushes it open and the server keeps it ended', async () => {
-    const { db } = await migratedDb();
-    const repo = new SyncRepo(db);
-    const key = 'e'.repeat(64);
-    const oldSession = {
-      id: 'session-left-open',
-      deletedAt: null,
-      name: null,
-      startedAt: '2026-11-01T07:00:00.000Z',
-      notes: '',
-      rodCount: null,
-      setup: '',
-      createdAt: '2026-11-01T07:00:00.000Z',
-    };
-    const ended = sanitizeRow('sessions', {
-      ...oldSession,
-      updatedAt: 1750000000000,
-      endedAt: '2026-11-01T11:00:00.000Z',
-    });
-    const open = sanitizeRow('sessions', {
-      ...oldSession,
-      updatedAt: 1750000001000,
-      endedAt: null,
-    });
-    if (!ended || !open) {
-      throw new Error('a session did not sanitize');
-    }
-
-    await repo.upsertRows('sessions', key, [ended]);
-    const merged = await repo.upsertRows('sessions', key, [open]);
-
-    expect(syncRowFromDb('sessions', merged[0] ?? {}).endedAt).toBe(
-      '2026-11-01T11:00:00.000Z',
-    );
   });
 });

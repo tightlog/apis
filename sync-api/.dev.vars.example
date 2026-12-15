@@ -3,11 +3,11 @@ TURSO_DATABASE_URL=libsql://<your-staging-db>.turso.io
 TURSO_AUTH_TOKEN=
 
 # Clerk. Optional locally: without these, account link + lost-phone adopt
-# return 501 and anonymous key-based sync still works.
+# return 503 and anonymous key-based sync still works.
 CLERK_SECRET_KEY=
 CLERK_JWT_KEY=
 
-# RevenueCat secret key. Optional: without it, purchase-based restore returns 501.
+# RevenueCat secret key. Optional: without it, purchase-based restore returns 503.
 REVENUECAT_SECRET_KEY=
 
 # Encrypts recovery-key escrow blobs at rest. Required for escrow routes.

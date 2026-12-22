@@ -1,0 +1,43 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "tightlog-metrics-exporter",
+  "main": "build/index.js",
+  "compatibility_date": "2026-11-18",
+  "workers_dev": false,
+  "build": {
+    "command": "worker-build --release"
+  },
+  "env": {
+    "production": {
+      "tail_consumers": [
+        {
+          "service": "worker-service-placeholder"
+        }
+      ],
+      "placement": {
+        "mode": "smart"
+      },
+      "triggers": {
+        "crons": [
+          "*/5 * * * *"
+        ]
+      },
+      "observability": {
+        "enabled": true,
+        "logs": {
+          "enabled": true,
+          "head_sampling_rate": 1
+        },
+        "traces": {
+          "enabled": true,
+          "head_sampling_rate": 1
+        }
+      },
+      "vars": {
+        "CF_ACCOUNT_ID": "your-cloudflare-account-id",
+        "GRAFANA_PROM_URL": "https://your-grafana-stack.grafana.net/api/prom/push",
+        "GRAFANA_PROM_USER": "your-grafana-user-id"
+      }
+    }
+  }
+}

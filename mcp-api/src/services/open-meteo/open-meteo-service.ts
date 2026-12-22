@@ -1,26 +1,41 @@
-import type { CurrentConditionsResult } from '../../http';
+import type {
+  CurrentConditionsResult,
+  DailyForecastResult,
+  HourlyForecastResult,
+  MarineConditionsResult,
+  TidesResult,
+} from '../../validation/tool-results';
+import { HOURS_PER_DAY, PAST_DAYS } from './constants';
 import {
-  currentConditionsOf,
-  dailyForecastOf,
-  HOURS_PER_DAY,
-  hourlyForecastOf,
-  marineConditionsOf,
+  currentSeaFields,
+  currentWeatherFields,
+  dailyWeatherFields,
+  hourlyPressureFields,
+  hourlySeaLevelFields,
+  hourlyWaveFields,
+  hourlyWeatherFields,
   openMeteoCurrentSchema,
   openMeteoForecastSchema,
   openMeteoHourlySchema,
   openMeteoMarineNowSchema,
   openMeteoMarineSchema,
-  PAST_DAYS,
-  TIDE_FORECAST_HOURS,
-  tidesOf,
-  windSpeedInKmh,
-} from '../../tools/tool-results';
+} from '../../validation/open-meteo';
 import type {
   Coordinates,
   DailyForecastInput,
   HourlyForecastInput,
-} from '../../tools/schema';
+} from '../../validation/tool-inputs';
+import { currentConditionsOf } from './utils/current-conditions-of';
+import { dailyForecastOf } from './utils/daily-forecast-of';
+import { hourlyForecastOf } from './utils/hourly-forecast-of';
+import { marineConditionsOf } from './utils/marine-conditions-of';
+import { tidesOf } from './utils/tides-of';
 import { getOpenMeteo } from './utils/get-open-meteo';
+import { openMeteoFields } from './utils/open-meteo-fields';
+
+const TIDE_FORECAST_HOURS = 48;
+
+const windSpeedInKmh = { wind_speed_unit: 'kmh' } as const;
 
 const openMeteoService = {
   currentConditions: async (
@@ -30,18 +45,7 @@ const openMeteoService = {
       'forecast',
       input,
       {
-        current: [
-          'is_day',
-          'temperature_2m',
-          'apparent_temperature',
-          'precipitation',
-          'weather_code',
-          'cloud_cover',
-          'surface_pressure',
-          'wind_speed_10m',
-          'wind_direction_10m',
-          'wind_gusts_10m',
-        ],
+        current: openMeteoFields(currentWeatherFields),
         ...windSpeedInKmh,
       },
       openMeteoCurrentSchema,
@@ -49,21 +53,14 @@ const openMeteoService = {
     return currentConditionsOf(body);
   },
 
-  hourlyForecast: async (input: HourlyForecastInput) => {
+  hourlyForecast: async (
+    input: HourlyForecastInput,
+  ): Promise<HourlyForecastResult> => {
     const body = await getOpenMeteo(
       'forecast',
       input,
       {
-        hourly: [
-          'weather_code',
-          'temperature_2m',
-          'precipitation_probability',
-          'cloud_cover',
-          'surface_pressure',
-          'wind_speed_10m',
-          'wind_direction_10m',
-          'wind_gusts_10m',
-        ],
+        hourly: openMeteoFields(hourlyWeatherFields),
         forecast_days: input.dayOffset + 1,
         ...windSpeedInKmh,
       },
@@ -72,22 +69,15 @@ const openMeteoService = {
     return hourlyForecastOf(body, input.dayOffset);
   },
 
-  dailyForecast: async (input: DailyForecastInput) => {
+  dailyForecast: async (
+    input: DailyForecastInput,
+  ): Promise<DailyForecastResult> => {
     const body = await getOpenMeteo(
       'forecast',
       input,
       {
-        daily: [
-          'weather_code',
-          'temperature_2m_max',
-          'temperature_2m_min',
-          'wind_speed_10m_max',
-          'wind_direction_10m_dominant',
-          'precipitation_probability_max',
-          'sunrise',
-          'sunset',
-        ],
-        hourly: 'surface_pressure',
+        daily: openMeteoFields(dailyWeatherFields),
+        hourly: openMeteoFields(hourlyPressureFields),
         past_days: PAST_DAYS,
         forecast_days: input.days,
         ...windSpeedInKmh,
@@ -97,12 +87,12 @@ const openMeteoService = {
     return dailyForecastOf(body);
   },
 
-  tides: async (input: Coordinates) => {
+  tides: async (input: Coordinates): Promise<TidesResult> => {
     const body = await getOpenMeteo(
       'marine',
       input,
       {
-        hourly: 'sea_level_height_msl',
+        hourly: openMeteoFields(hourlySeaLevelFields),
         cell_selection: 'sea',
         forecast_hours: TIDE_FORECAST_HOURS,
       },
@@ -111,19 +101,15 @@ const openMeteoService = {
     return tidesOf(body);
   },
 
-  marineConditions: async (input: Coordinates) => {
+  marineConditions: async (
+    input: Coordinates,
+  ): Promise<MarineConditionsResult> => {
     const body = await getOpenMeteo(
       'marine',
       input,
       {
-        current: [
-          'wave_height',
-          'wave_period',
-          'wave_direction',
-          'swell_wave_height',
-          'sea_surface_temperature',
-        ],
-        hourly: 'wave_height',
+        current: openMeteoFields(currentSeaFields),
+        hourly: openMeteoFields(hourlyWaveFields),
         forecast_hours: HOURS_PER_DAY,
         cell_selection: 'sea',
       },

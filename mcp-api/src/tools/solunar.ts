@@ -6,11 +6,14 @@ import {
   solunarOutlook,
 } from '@tightlog/solunar';
 import type { BiteWindow } from '@tightlog/solunar';
+import type { SolunarInput } from '../validation/tool-inputs';
+import type { SolunarResult } from '../validation/tool-results';
+import { LOCAL_TIMES } from '../validation/tool-results';
 
 export function solunar(
-  input: { utcOffsetMinutes: number; days: number },
+  input: SolunarInput,
   now: Date = new Date(),
-) {
+): SolunarResult {
   const localTime = (date: Date) => localClock(date, input.utcOffsetMinutes);
   const window = ({ start, end }: BiteWindow) => ({
     start: localTime(start),
@@ -21,7 +24,7 @@ export function solunar(
   const phases = nextLunarPhases(now);
 
   return {
-    timesAre: 'local time at the angler',
+    timesAre: LOCAL_TIMES,
     today: {
       date: today.day,
       moonPhase: forecast.phase,

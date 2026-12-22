@@ -1,14 +1,14 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { MCP_SECRET_HEADER, toolResultValue } from '../../src/http';
-import type { ToolTextResult } from '../../src/http';
+import { MCP_SECRET_HEADER, toolResultValue } from '../../src/shared';
+import type { ToolTextResult } from '../../src/shared';
 import handler from '../../src/index';
-import type { Env } from '../../src/env';
-import { callWorker, testEnv } from '@tightlog/worker-utils/testing';
+import { callWorker } from '@tightlog/worker-utils/testing';
+import { mcpTestEnv } from './env.fixture';
 
 export const TEST_MCP_SECRET = 'test-mcp-secret';
 
-const env = testEnv<Env>({ MCP_SECRET: TEST_MCP_SECRET });
+const env = mcpTestEnv({ MCP_SECRET: TEST_MCP_SECRET });
 
 export async function connectClient(): Promise<Client> {
   const client = new Client({ name: 'test', version: '0.0.0' });

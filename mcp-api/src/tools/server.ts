@@ -1,7 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { COACH_TOOL_NAMES, toolResult } from '../http';
-import type { CoachToolName } from '../http';
-import type { z } from 'zod';
+import { COACH_TOOL_NAMES, toolResult } from '../shared';
+import type { CoachToolName } from '../shared';
 import environmentAgencyService from '../services/environment-agency/environment-agency-service';
 import openMeteoService from '../services/open-meteo/open-meteo-service';
 import { solunar } from './solunar';
@@ -11,56 +10,77 @@ import {
   dailyForecastInput,
   hourlyForecastInput,
   solunarInput,
-} from './schema';
+} from '../validation/tool-inputs';
+import type { ToolArguments, ToolInputSchema } from '../validation/tool-inputs';
+import {
+  currentConditionsResult,
+  dailyForecastResult,
+  hourlyForecastResult,
+  marineConditionsResult,
+  riverLevelResult,
+  solunarResult,
+  tidesResult,
+} from '../validation/tool-results';
+import type { z } from 'zod';
 
-type RegisterTool = (server: McpServer, name: CoachToolName) => void;
+interface CoachTool {
+  inputSchema: ToolInputSchema;
+  register: (server: McpServer, name: CoachToolName) => void;
+}
 
-type ToolInputSchema = Record<string, z.ZodNumber | z.ZodDefault<z.ZodNumber>>;
-
-type ToolArguments<Input extends ToolInputSchema> = {
-  [Key in keyof Input]: z.output<Input[Key]>;
-};
-
-interface ToolConfig<Input extends ToolInputSchema> {
+interface ToolConfig<
+  Input extends ToolInputSchema,
+  Result extends z.ZodType<unknown, object>,
+> {
   description: string;
   inputSchema: Input;
-  run: (input: ToolArguments<Input>) => object | Promise<object>;
+  result: Result;
+  run: (
+    input: ToolArguments<Input>,
+  ) => z.input<Result> | Promise<z.input<Result>>;
   openWorld?: boolean;
   cache?: boolean;
 }
 
-function tool<Input extends ToolInputSchema>({
+function tool<
+  Input extends ToolInputSchema,
+  Result extends z.ZodType<unknown, object>,
+>({
   description,
   inputSchema,
   run,
   openWorld = true,
   cache = true,
-}: ToolConfig<Input>): RegisterTool {
+}: ToolConfig<Input, Result>): CoachTool {
   const schema: ToolInputSchema = inputSchema;
-  return (server, name) => {
-    server.registerTool(
-      name,
-      {
-        description,
-        inputSchema: schema,
-        annotations: { readOnlyHint: true, openWorldHint: openWorld },
-      },
-      async args => {
-        // SAFETY: the SDK parses the arguments with inputSchema before it calls the handler.
-        const input = args as ToolArguments<Input>;
-        return toolResult(
-          cache ? await cachedTool(name, input, run) : await run(input),
-        );
-      },
-    );
+  return {
+    inputSchema: schema,
+    register: (server, name) => {
+      server.registerTool(
+        name,
+        {
+          description,
+          inputSchema: schema,
+          annotations: { readOnlyHint: true, openWorldHint: openWorld },
+        },
+        async args => {
+          // SAFETY: the SDK parses the arguments with inputSchema before it calls the handler.
+          const input = args as ToolArguments<Input>;
+          return toolResult(
+            cache ? await cachedTool(name, input, run) : await run(input),
+          );
+        },
+      );
+    },
   };
 }
 
-const tools = {
+export const coachTools = {
   get_solunar: tool({
     description:
       'Moon phase, solunar rating, the major and minor bite windows for today and the next new and full moon, with an optional rating outlook for the next days.',
     inputSchema: solunarInput,
+    result: solunarResult,
     run: solunar,
     openWorld: false,
     cache: false,
@@ -70,6 +90,7 @@ const tools = {
     description:
       "Weather at the angler's location right now: conditions, temperature, wind, gusts, pressure, cloud and rain in the last hour.",
     inputSchema: coordinatesInput,
+    result: currentConditionsResult,
     run: openMeteoService.currentConditions,
   }),
 
@@ -77,6 +98,7 @@ const tools = {
     description:
       "Hour-by-hour forecast for one day at the angler's location: wind, gusts, pressure, cloud, rain chance and temperature. Use it to pick the best hours.",
     inputSchema: hourlyForecastInput,
+    result: hourlyForecastResult,
     run: openMeteoService.hourlyForecast,
   }),
 
@@ -84,6 +106,7 @@ const tools = {
     description:
       "Daily weather forecast at the angler's location: conditions, temperature, wind, rain chance, sunrise, sunset and the pressure trend.",
     inputSchema: dailyForecastInput,
+    result: dailyForecastResult,
     run: openMeteoService.dailyForecast,
   }),
 
@@ -91,6 +114,7 @@ const tools = {
     description:
       "High and low tide times and heights for the next 48 hours at the angler's location. Says so when there is no sea nearby.",
     inputSchema: coordinatesInput,
+    result: tidesResult,
     run: openMeteoService.tides,
   }),
 
@@ -98,6 +122,7 @@ const tools = {
     description:
       "Sea state off the angler's location now: wave height, period and direction, swell, sea temperature and the highest wave in the next 24 hours. Says so when there is no sea nearby.",
     inputSchema: coordinatesInput,
+    result: marineConditionsResult,
     run: openMeteoService.marineConditions,
   }),
 
@@ -105,14 +130,15 @@ const tools = {
     description:
       'Level and trend at the nearest river gauge to the angler. England only (Environment Agency); says so elsewhere.',
     inputSchema: coordinatesInput,
+    result: riverLevelResult,
     run: environmentAgencyService.riverLevel,
   }),
-} satisfies Record<CoachToolName, RegisterTool>;
+} satisfies Record<CoachToolName, CoachTool>;
 
 export function createServer(): McpServer {
   const server = new McpServer({ name: 'tightlog', version: '0.1.0' });
   for (const name of COACH_TOOL_NAMES) {
-    tools[name](server, name);
+    coachTools[name].register(server, name);
   }
 
   return server;

@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { Coordinates } from '../../../tools/schema';
+import type { Coordinates } from '../../../validation/tool-inputs';
 import { openMeteoApi, openMeteoMarineApi } from '../../clients/open-meteo-api';
 
 const OPEN_METEO_APIS = {

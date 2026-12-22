@@ -1,11 +1,8 @@
+import { mcpTestEnv } from './__fixtures__/env.fixture';
 import { describe, expect, test } from 'vitest';
 import handler from '../src/index';
 import type { Env } from '../src/env';
-import {
-  callWorker,
-  fakeRateLimiter,
-  testEnv,
-} from '@tightlog/worker-utils/testing';
+import { callWorker, fakeRateLimiter } from '@tightlog/worker-utils/testing';
 import { TEST_MCP_SECRET } from './__fixtures__/mcpClient.fixture';
 
 const LIST_TOOLS = JSON.stringify({
@@ -20,7 +17,7 @@ const MCP_HEADERS = {
 };
 
 function env(overrides: Partial<Env> = {}): Env {
-  return testEnv<Env>({ MCP_SECRET: TEST_MCP_SECRET, ...overrides });
+  return mcpTestEnv({ MCP_SECRET: TEST_MCP_SECRET, ...overrides });
 }
 
 describe('POST /mcp', () => {
@@ -102,7 +99,7 @@ describe('POST /mcp, without MCP_SECRET', () => {
         headers: { ...MCP_HEADERS, 'x-mcp-secret': TEST_MCP_SECRET },
         body: LIST_TOOLS,
       }),
-      testEnv<Env>(),
+      mcpTestEnv(),
     );
 
     expect(response.status).toBe(503);

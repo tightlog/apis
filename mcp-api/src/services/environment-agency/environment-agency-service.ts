@@ -1,29 +1,31 @@
-import { eaReadingsSchema, eaStationsSchema } from '@tightlog/conditions/ea';
+import { eaRiverSource } from '@tightlog/conditions/ea';
 import {
-  eaReadingsUrl,
-  eaStationsUrl,
-  nearestLevelGauge,
+  nearestGauges,
+  parseRiverGaugeId,
   RIVER_GAUGE_SEARCH_KM,
 } from '@tightlog/conditions/river';
-import { unavailable } from '../../tools/unavailable';
-import type { Coordinates } from '../../tools/schema';
-import { getEa } from './utils/get-ea';
-import { eaRiverLevelOf } from '../../tools/tool-results';
+import { unavailable } from '../../shared';
+import type { Coordinates } from '../../validation/tool-inputs';
+import type { RiverLevelResult } from '../../validation/tool-results';
+import { environmentAgencyApi } from '../clients/environment-agency-api';
+import { riverLevelResult } from './utils/river-level-result';
+
+const eaRiver = eaRiverSource({
+  get: (url, _freshness, schema) =>
+    environmentAgencyApi.get(url, { schema, nullOn: [404] }),
+});
 
 const environmentAgencyService = {
-  riverLevel: async (input: Coordinates) => {
-    const stations = await getEa(eaStationsUrl(input), eaStationsSchema);
-    const nearest = nearestLevelGauge(stations, input);
-    if (!nearest) {
+  riverLevel: async (input: Coordinates): Promise<RiverLevelResult> => {
+    const [nearest] = nearestGauges(await eaRiver.gaugesNear(input), input);
+    const ref = nearest ? parseRiverGaugeId(nearest.id)?.ref : undefined;
+    if (ref === undefined) {
       return unavailable(
         `no river gauge within ${RIVER_GAUGE_SEARCH_KM} km (Environment Agency covers England only)`,
       );
     }
 
-    return eaRiverLevelOf(
-      nearest.station,
-      await getEa(eaReadingsUrl(nearest.measure['@id']), eaReadingsSchema),
-    );
+    return riverLevelResult(await eaRiver.level(ref));
   },
 };
 

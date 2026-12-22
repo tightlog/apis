@@ -1,4 +1,4 @@
-import { isUnavailable } from './unavailable';
+import { isUnavailable } from '../shared';
 
 const TTL_SECONDS = 10 * 60;
 

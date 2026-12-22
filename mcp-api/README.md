@@ -41,14 +41,14 @@ app (Apple model) ── POST /api/coach-tools ──▶ ai-api ── MCP ─�
    one chat message costs at most 3 flash-lite calls.
 5. If this Worker is down, the chat continues without tools.
 
-The on-device Apple model uses the same tools through
-`POST /api/coach-tools` on `ai-api`:
+Older app builds that ran the coach on the on-device Apple model use the
+same tools through `POST /api/coach-tools` on `ai-api`. The current app does
+not call this route. It stays for those builds:
 
 - `{ context }` returns the function declarations.
 - `{ context, call: { name, arguments } }` runs one tool and returns
   `{ result }`.
 
-`apps/app/src/services/coach/coach-tools.ts` turns the declarations into AI SDK tools.
 The route checks the attestation. It uses its own daily quota
 (`FREE_ROUTE_QUOTA`), not the paid quota, because it calls no paid model.
 
@@ -79,9 +79,9 @@ has to live across isolates.
 - `GET /openapi.json` is the OpenAPI 3.1 document.
 - `GET /docs` is a [Scalar](https://scalar.com) page that reads it.
 
-Both need HTTP Basic auth. `DOCS_BASIC_AUTH` holds the `user:password` pair; without it both routes return 404. The responses are `no-store` and `noindex`. `worker.config.ts` declares it, and the deploy uploads it. Do not set it by hand.
+Both need HTTP Basic auth. `DOCS_BASIC_AUTH` holds the `user:password` pair; without it both routes return 404. The responses are `no-store` and `noindex`. The `docs` feature in `worker.config.ts` adds it, and the deploy uploads it. Do not set it by hand.
 
-`src/routes.ts` is the route table. Each `endpoint` gives its summary in `docs`, and its gate gives its security. `createApi` from `@tightlog/worker-utils/api` builds the document from the table, so a new route is in the document when it is in the table.
+`src/routes.ts` and `src/openapi.ts` list the same routes. The root README (API docs) tells how `test/worker-contract.test.ts` keeps them and `test/fixtures/openapi.json` in step.
 
 The Worker has no public URL, so `bun dev` is the only way in: `DOCS_BASIC_AUTH=dev:dev` in `.dev.vars`, then open `/docs`.
 

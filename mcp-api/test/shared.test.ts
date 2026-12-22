@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { toolResult, toolResultValue } from '../src/http';
+import { toolResult, toolResultValue } from '../src/shared';
 
 describe('tool results', () => {
   test('a tool result round-trips through one text part', () => {

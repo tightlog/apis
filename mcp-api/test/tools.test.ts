@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import type environmentAgencyService from '../src/services/environment-agency/environment-agency-service';
 import type openMeteoService from '../src/services/open-meteo/open-meteo-service';
 import { solunar } from '../src/tools/solunar';
-import { COACH_TOOL_NAMES } from '../src/http';
+import { COACH_TOOL_NAMES, toolPropertiesSchema } from '../src/shared';
 import { fakeFetch } from '@tightlog/worker-utils/testing';
 import type { FetchAnswer } from '@tightlog/worker-utils/testing';
 import { connectClient, toolJson } from './__fixtures__/mcpClient.fixture';
@@ -30,6 +30,18 @@ describe('POST /mcp', () => {
     const { tools } = await client.listTools();
 
     expect(tools.map(tool => tool.name)).toEqual(COACH_TOOL_NAMES);
+  });
+
+  test('200: tools/list declares every input as a tool parameter schema', async () => {
+    const client = await connectClient();
+    const { tools } = await client.listTools();
+
+    for (const tool of tools) {
+      expect(
+        toolPropertiesSchema.safeParse(tool.inputSchema.properties ?? {})
+          .success,
+      ).toBe(true);
+    }
   });
 
   test('200: get_solunar, in the angler local time', async () => {
@@ -227,7 +239,7 @@ describe('POST /mcp', () => {
 
     expect(fetchMock.calls[0]?.url).toContain('forecast_days=2');
 
-    const forecast = 'hours' in result ? result.hours : [];
+    const forecast = result.available ? result.hours : [];
 
     expect({
       count: forecast.length,
@@ -283,39 +295,52 @@ describe('POST /mcp', () => {
   });
 
   test('200: get_river_level near two gauges', async () => {
-    const fetchMock = stubFetch(({ url }) =>
-      Promise.resolve(
-        Response.json(
-          url.includes('/readings')
-            ? {
-                items: [
-                  { dateTime: '2026-11-02T14:00:00Z', value: 1.42 },
-                  { dateTime: '2026-11-02T11:15:00Z', value: 1.3 },
-                ],
-              }
-            : {
-                items: [
-                  {
-                    label: 'Far Weir',
-                    riverName: 'River Far',
-                    lat: 52.4,
-                    long: -1.9,
-                    measures: [{ '@id': 'https://ea/far', parameter: 'level' }],
-                  },
-                  {
-                    label: 'Near Bridge',
-                    riverName: 'River Avon',
-                    lat: 52.29,
-                    long: -1.53,
-                    measures: [
-                      { '@id': 'https://ea/near', parameter: 'level' },
-                    ],
-                  },
-                ],
-              },
-        ),
-      ),
-    );
+    const near = {
+      label: 'Near Bridge',
+      riverName: 'River Avon',
+      lat: 52.29,
+      long: -1.53,
+      stationReference: 'NEAR',
+      measures: [
+        {
+          '@id':
+            'http://environment.data.gov.uk/flood-monitoring/id/measures/near',
+          parameter: 'level',
+        },
+      ],
+    };
+    const far = {
+      label: 'Far Weir',
+      riverName: 'River Far',
+      lat: 52.33,
+      long: -1.6,
+      stationReference: 'FAR',
+      measures: [
+        {
+          '@id':
+            'http://environment.data.gov.uk/flood-monitoring/id/measures/far',
+          parameter: 'level',
+        },
+      ],
+    };
+    const fetchMock = stubFetch(({ url }) => {
+      if (url.includes('/readings')) {
+        return Promise.resolve(
+          Response.json({
+            items: [
+              { dateTime: '2026-11-02T14:00:00Z', value: 1.42 },
+              { dateTime: '2026-11-02T11:15:00Z', value: 1.3 },
+            ],
+          }),
+        );
+      }
+
+      return Promise.resolve(
+        Response.json({
+          items: url.endsWith('/stations/NEAR') ? near : [far, near],
+        }),
+      );
+    });
     const client = await connectClient();
 
     const result = toolJson<
@@ -327,9 +352,11 @@ describe('POST /mcp', () => {
       }),
     );
 
-    expect(fetchMock.calls[1]?.url).toBe(
-      'https://ea/near/readings?_sorted&_limit=12',
-    );
+    expect(fetchMock.calls.map(call => call.url)).toEqual([
+      'https://environment.data.gov.uk/flood-monitoring/id/stations?parameter=level&lat=52.2800&long=-1.5300&dist=12',
+      'https://environment.data.gov.uk/flood-monitoring/id/stations/NEAR',
+      'https://environment.data.gov.uk/flood-monitoring/id/measures/near/readings?_sorted&_limit=12',
+    ]);
 
     expect(result).toEqual({
       available: true,
@@ -355,7 +382,14 @@ describe('POST /mcp', () => {
                   riverName: 'River Only',
                   lat: 52.3,
                   long: -1.5,
-                  measures: [{ '@id': 'https://ea/only', parameter: 'level' }],
+                  stationReference: 'ONLY',
+                  measures: [
+                    {
+                      '@id':
+                        'http://environment.data.gov.uk/flood-monitoring/id/measures/only',
+                      parameter: 'level',
+                    },
+                  ],
                 },
               },
         ),
@@ -368,8 +402,8 @@ describe('POST /mcp', () => {
       arguments: { latitude: 52.28, longitude: -1.53 },
     });
 
-    expect(fetchMock.calls[1]?.url).toBe(
-      'https://ea/only/readings?_sorted&_limit=12',
+    expect(fetchMock.calls[2]?.url).toBe(
+      'https://environment.data.gov.uk/flood-monitoring/id/measures/only/readings?_sorted&_limit=12',
     );
   });
 

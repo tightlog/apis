@@ -1,4 +1,9 @@
-import { serveWorker } from '@tightlog/worker-utils/worker';
-import mcp from './routes';
+import { router } from '@tightlog/worker-utils/router';
+import { withWorkerSentry, workerFetch } from '@tightlog/worker-utils/worker';
+import type { Env } from './env';
+import { openapi } from './openapi';
+import { routes } from './routes';
 
-export default serveWorker(mcp);
+export default withWorkerSentry<Env>({
+  fetch: workerFetch<Env>(router(routes), { name: 'mcp', openapi }),
+});

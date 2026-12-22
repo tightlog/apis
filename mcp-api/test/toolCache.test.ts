@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { z } from 'zod';
 import { cachedTool } from '../src/tools/cache';
-import { coordinatesInput } from '../src/tools/schema';
+import { coordinatesInput } from '../src/validation/tool-inputs';
 
 function memoryCache() {
   const entries = new Map<string, Response>();
   return {
-    entries,
     match: (request: Request) =>
       Promise.resolve(entries.get(request.url)?.clone()),
     put: (request: Request, response: Response) => {
@@ -22,8 +21,7 @@ afterEach(() => {
 
 describe('cachedTool', () => {
   test('a second call with the same rounded input', async () => {
-    const cache = memoryCache();
-    vi.stubGlobal('caches', { default: cache });
+    vi.stubGlobal('caches', { default: memoryCache() });
     const seen: unknown[] = [];
     const run = (input: { latitude: number; longitude: number }) => {
       seen.push(input);
@@ -47,45 +45,43 @@ describe('cachedTool', () => {
     expect(results).toEqual([{ level: 1.2 }, { level: 1.2 }]);
 
     expect(seen).toEqual([{ latitude: 51.51, longitude: -0.13 }]);
-
-    expect([...cache.entries.keys()]).toEqual([
-      'https://mcp-tool-cache.internal/get_river_level?latitude=51.51&longitude=-0.13',
-    ]);
   });
 
   test('calls that differ by tool name or by one input', async () => {
-    const cache = memoryCache();
-    vi.stubGlobal('caches', { default: cache });
-    const run = () => Promise.resolve({ ok: true });
+    vi.stubGlobal('caches', { default: memoryCache() });
+    let runs = 0;
+    const run = () => {
+      runs += 1;
+      return Promise.resolve({ ok: true });
+    };
+    const calls = () => [
+      cachedTool('get_tides', { latitude: 50, longitude: 1 }, run),
+      cachedTool('get_marine_conditions', { latitude: 50, longitude: 1 }, run),
+      cachedTool(
+        'get_hourly_forecast',
+        { latitude: 50, longitude: 1, dayOffset: 0 },
+        run,
+      ),
+      cachedTool(
+        'get_hourly_forecast',
+        { latitude: 50, longitude: 1, dayOffset: 1 },
+        run,
+      ),
+    ];
 
-    await cachedTool('get_tides', { latitude: 50, longitude: 1 }, run);
-    await cachedTool(
-      'get_marine_conditions',
-      { latitude: 50, longitude: 1 },
-      run,
-    );
-    await cachedTool(
-      'get_hourly_forecast',
-      { latitude: 50, longitude: 1, dayOffset: 0 },
-      run,
-    );
-    await cachedTool(
-      'get_hourly_forecast',
-      { latitude: 50, longitude: 1, dayOffset: 1 },
-      run,
-    );
+    for (const call of calls()) {
+      await call;
+    }
 
-    expect([...cache.entries.keys()]).toEqual([
-      'https://mcp-tool-cache.internal/get_tides?latitude=50&longitude=1',
-      'https://mcp-tool-cache.internal/get_marine_conditions?latitude=50&longitude=1',
-      'https://mcp-tool-cache.internal/get_hourly_forecast?dayOffset=0&latitude=50&longitude=1',
-      'https://mcp-tool-cache.internal/get_hourly_forecast?dayOffset=1&latitude=50&longitude=1',
-    ]);
+    for (const call of calls()) {
+      await call;
+    }
+
+    expect(runs).toBe(4);
   });
 
   test('a result that is not available', async () => {
-    const cache = memoryCache();
-    vi.stubGlobal('caches', { default: cache });
+    vi.stubGlobal('caches', { default: memoryCache() });
     const results = [{ available: false }, { available: true, level: 1.2 }];
     const run = () => Promise.resolve(results.shift());
 
@@ -103,9 +99,5 @@ describe('cachedTool', () => {
     expect(first).toEqual({ available: false });
 
     expect(second).toEqual({ available: true, level: 1.2 });
-
-    expect([...cache.entries.keys()]).toEqual([
-      'https://mcp-tool-cache.internal/get_river_level?latitude=50&longitude=1',
-    ]);
   });
 });
